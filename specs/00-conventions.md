@@ -1,0 +1,106 @@
+# 00 — Conventions
+
+Every other document in this set relies on the definitions here.
+
+## 1. Requirement words
+
+**MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT** and **MAY** are used as in RFC 2119 and RFC 8174,
+and only when written in capitals.
+
+## 2. Roles
+
+| Role | What it is |
+|---|---|
+| **Gateway** | Sits between agents and models or tools, applies governance, and writes decision records. Malgra is one gateway. |
+| **Agent** (client) | Sends inference requests and tool calls through a gateway. It may attest to what it checked before sending. Wolfgang is the reference agent. |
+| **Launcher** | Starts an agent inside a sandbox and vouches for that sandbox (specs/05). |
+| **Guard** | A service that judges requests and signs its verdicts (specs/11): run by the customer next to the customer's own model, or by the operator for the customer, which the control plane tells the gateway (`operated_by`, specs/11 §1) and the gateway's statements and receipts then show (`guard_hosted`, specs/02 §5, specs/03 §1). |
+| **Control plane** | Tells a gateway which governance applies to which caller (specs/10). |
+| **Verifier** | Anyone who checks records, receipts or attestations offline with a public key: an auditor, a customer or a regulator. |
+
+Wire names that start with `Malgra`, `malgra` or `wolfgang` (the `X-Malgra-*` headers, the
+`malgra-tunnel-v3` key-derivation labels, check names such as `wolfgang.triage`, test key seeds) are
+historical: these formats were first implemented in Malgra and Wolfgang. They are part of the
+formats and stay exactly as written; renaming one is a breaking change (§7).
+
+## 3. Canonical JSON
+
+Whenever a JSON value is hashed or signed, it is first serialised in **canonical form**, which is
+the JSON Canonicalization Scheme of [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) (JCS):
+
+- object keys sorted by their UTF-16 code units;
+- no whitespace between tokens;
+- strings written as UTF-8: non-ASCII characters are not escaped. Only `"`, `\` and the control
+  characters U+0000 to U+001F are escaped, with the short forms `\b \f \n \r \t` where they exist
+  and lowercase `\u00XX` otherwise;
+- numbers written as ECMAScript writes them: `1.0` becomes `1`, `1e-05` becomes `0.00001`, `1e21`
+  becomes `1e+21`.
+
+Four rules go with it:
+
+- **Numbers are IEEE-754 doubles.** An integer outside ±(2^53 − 1) cannot be carried exactly: it
+  is written as the nearest double (`9007199254740993` becomes `9007199254740992`), which is what
+  the other side computes after parsing it. A producer that needs such a value exactly SHOULD send
+  it as a string. `NaN` and infinities have no canonical form.
+- **Numbers are parsed exactly.** A number read from JSON text MUST become the double nearest to
+  its decimal digits. Some JSON parsers trade this for speed by default and read a long number
+  (17 significant digits, a large exponent) one unit in the last place off; the canonical form of
+  the parsed value is then not the one the sender hashed. Such a parser needs its exact mode.
+- **No duplicate keys.** A JSON text that is signed or hashed MUST NOT contain an object with the
+  same key twice, and a verifier MUST reject one: two parsers would read it differently. A gateway
+  MUST also refuse a request body that repeats a key, attested or not, before any check reads it:
+  its checks and the model could read different values (decision record `request_rejected`,
+  reason `duplicate_keys`, specs/01 §4).
+- **Strings are valid Unicode.** A lone surrogate has no canonical form.
+
+Both sides always recompute the canonical form **from the parsed value**. The bytes that travelled on
+the wire do not matter, so whitespace or key order added in transit cannot break a hash.
+
+`canonical_sha256(v)` means the lowercase hex SHA-256 of the UTF-8 bytes of the canonical form of `v`.
+
+Use an RFC 8785 implementation. A general JSON serialiser with sorted keys gives the same bytes for
+most values, but not for all numbers, and not for keys outside the Basic Multilingual Plane.
+`verifier/oaa_verify.py` contains a small implementation, checked against the examples in the RFC.
+
+The vector `vectors/request-attestation.json` locks this down. Its body contains non-ASCII text, an
+escaped quote, floats (one of them `1.0`) and nested objects, and every implementation MUST
+reproduce its `canonical` string and its `prompt_sha256` exactly.
+
+## 4. Encodings
+
+- **hex**: lowercase base-16. Verifiers SHOULD accept uppercase; producers MUST emit lowercase.
+- **base64url**: RFC 4648 §5 alphabet without padding. Verifiers MUST accept input with or without
+  `=` padding.
+- **base64**: the standard RFC 4648 §4 alphabet with padding. It is used only where a specification
+  says so (specs/06).
+
+## 5. Signatures and keys
+
+- **Ed25519** (RFC 8032) signs decision records, posture attestations, receipts and sandbox vouchers.
+  A public key travels as 64 hex characters (32 bytes) and a signature as 128 hex characters
+  (64 bytes). Verifiers SHOULD use strict verification, which rejects non-canonical `S` values and
+  small-order keys.
+- **RS256** (RSASSA-PKCS1-v1_5 with SHA-256, in a JWS compact token) signs request attestations and
+  guard tokens. RSA keys MUST be at least 2048 bits. Public keys travel as PEM SubjectPublicKeyInfo.
+- **HS256** is allowed only where a specification says so. It needs a shared secret, so it proves
+  nothing to a third party.
+
+## 6. Time
+
+All timestamps are integer Unix seconds (UTC). Where a specification allows clock leeway, it states
+the amount.
+
+## 7. Versioning
+
+These specifications are version 1.1, final since 2026-12-16. Version 1.1 adds specs/14: the receipt's
+`records` field and the witness documents (checkpoint and cosignature, told apart by `kind`). Everything
+in 1.0 (final since 2026-12-15) is unchanged, and a 1.0 verifier reads 1.1 evidence as 1.0. Formats that travel as tokens carry their own marker: `v1.`
+for receipts, `sbx1.` for vouchers together with `"v": 1` in the voucher body, and
+`protocol_version` in SMCP. A verifier MUST reject a marker it does not know.
+
+Decision records, posture attestations, request attestations, the control-plane payload and guard
+tokens carry no marker of their own: they are the 1.0 formats. A change to one of them that an
+existing verifier would misread will introduce a version field, whose absence means 1.0.
+
+New optional fields MAY appear in any signed body. Verifiers MUST ignore fields they do not know,
+and MUST still include them when hashing or verifying, because the signature covers them.

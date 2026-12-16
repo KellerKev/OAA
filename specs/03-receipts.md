@@ -1,0 +1,137 @@
+# 03 — Governance receipts and response headers
+
+Every governed inference response carries an **`X-Malgra-Receipt`**: a compact, signed statement of how
+that one request was handled. The client can keep it and anyone can verify it later. The receipt never
+contains request or response content.
+
+## 1. Format
+
+```
+v1.<base64url(canonical(body))>.<hex ed25519 signature over canonical(body)>
+```
+
+The signature is made with the instance key (specs/01 §1) over the same UTF-8 bytes that are
+base64url-encoded. After a key rotation (specs/01 §7) that is the key in force when the receipt was
+issued; a holder who pinned an earlier key follows the rotation records to it.
+
+### Body
+
+| Field | Type | Meaning |
+|---|---|---|
+| `ts` | integer | When the response was governed. |
+| `instance` | string or null | The instance id; null when none was assigned (specs/02 §1). |
+| `ver` | string | Gateway software version. |
+| `agent` | string or null | The authenticated agent, if any. |
+| `route` | string | `local` (answered on a model the operator controls and never sent to a frontier model), `guard` (answered by the customer's own guard, specs/11 §3, and sent nowhere else), `guard_hosted` (answered by a guard the operator runs for the customer, which read the turn unmasked; specs/02 §5), `frontier`, or `none` on a refusal. |
+| `pii` | string | `none`, `not_scanned` (a body nothing could read, such as audio; the same as `pii=not_scanned` in specs/01 §4), or the PII summary of §3, for example `tokenize; redactions=3; kinds=EMAIL,PHONE`. |
+| `sandbox` | string | `none`, or `<profile>@<first 12 hex of the profile hash>` from a verified voucher (specs/05). |
+| `policy` | string | `allow`, or `block` on a refusal (§5). |
+| `rule` | string | Only with `policy: block`: the reason code of the refusal. |
+| `request_sha256` | string or null | `canonical_sha256` of the request body the gateway received. It binds the receipt to one request: a receipt cannot be attached to another one. |
+| `req` | string or null | The id that this request's decision records carry (specs/01 `req`), so the holder can find them in the ledger. |
+| `model` | string or null | The model that answered, as the gateway addressed it; for a private answer (`route` `guard` or `guard_hosted`), the model the guard reported in its signed answer. Absent on a refusal. |
+| `config_hash` | string or null | Equal to the posture attestation's `config_hash` (specs/02). |
+| `ledger_seq` | integer or null | The `seq` of the ledger head when the response left: the last record written before then, which includes this request's own decision records written until then. A record the gateway writes about the request after the response has gone (an asynchronous warn verdict, for one) is not covered by this receipt; it carries the request's `req` and the token `late=1` in its `detail`. |
+| `ledger_hash` | string or null | The `hash` of that head record. Together with `ledger_seq` it pins the history the response was governed under (§4). |
+| `profile` | string | Only when a per-caller governance profile applied (specs/10). |
+| `tenant` | string | Only when the control plane attached a tenant to the caller. |
+| `tenant_seq` | integer | Only with `tenant`, when the gateway keeps tenant chains: the `tseq` of that tenant's last record when the response left (specs/01 §5.3). |
+| `tenant_hash` | string | Only with `tenant_seq`: the `hash` of that record. Together they pin the tenant's own chain. |
+
+`profile`, `tenant`, `tenant_seq` and `tenant_hash` are left out entirely, not set to `null`, when
+they do not apply.
+
+OAA 1.1 adds `records`, the number of this request's records up to `ledger_seq`
+(specs/14 §1). A 1.0 verifier ignores it, as it ignores any field it does not know (specs/00 §7).
+
+## 2. Verifying
+
+1. Split on `.` into exactly three parts. The first MUST be `v1`.
+2. Decode the body from base64url. The signature MUST verify over those exact bytes with the pinned
+   instance key.
+3. Parse the body as JSON. The body MUST be canonical: re-serialising it MUST give the same bytes.
+   It MUST contain `route` and `policy`; a signed value without them is not a receipt (the instance
+   key also signs posture attestations and decision records, and none of those has both fields).
+4. When the verifier holds the request, `request_sha256` MUST equal `canonical_sha256` of it.
+5. To tie the receipt to the record: the posture attestation that has the same `config_hash`, and a
+   full ledger verification up to at least `ledger_seq`, place the response within the verified
+   history. With `ledger_hash`, §4 makes that check exact.
+
+## 3. Response headers
+
+A governed response also carries plain, unsigned headers for the client. The receipt signs the same
+facts.
+
+| Header | Value |
+|---|---|
+| `X-Malgra-Route` | `local`, `guard`, `guard_hosted` or `frontier` |
+| `X-Malgra-PII` | `<action>; redactions=<n>; kinds=<K1>,<K2>`. When kinds were handled differently, `<action>` is `mixed` and `; actions=<K>=<a>,…` follows. `not_scanned` when nothing could read the body (§1). Absent when the body was scanned and nothing was found. |
+| `X-Malgra-Sandbox` | `<profile>@<hash12>` or `none` |
+| `X-Malgra-Profile` | the governance profile, when one applied |
+| `X-Malgra-Tenant` | the tenant, when one is attached |
+| `X-Malgra-Guard` | when the customer's own guard took part (specs/11): `checked; guard=<id>; private=<0\|1>`, or `private-answer; guard=<id>; model=<m>` |
+| `X-Malgra-Withheld` | when parts of the request were withheld as instructions found in untrusted content (specs/10 §7): `parts=<n>; rules=<rule>,…` |
+| `X-Malgra-Blocked` | on a refusal answered in the request's own dialect (specs/10 §7): the reason code the receipt's `rule` names. A refusal carries no `X-Malgra-Route` |
+| `X-Malgra-Receipt` | §1 |
+
+A client MAY send two request headers that change how it is answered, never what is checked:
+
+| Header | Effect |
+|---|---|
+| `X-Malgra-Refusal: error` | a refusal answered as an answer comes as HTTP 403 `{"error": {"type": "policy_blocked", "code": <rule>, "message": …}}` instead, with the same headers and receipt (specs/10 §7) |
+| `X-Malgra-Own-Model` | the turn is answered by the account's own model only, or refused with `own_model_unavailable` (specs/11 §3). Its value is not read: present means asked |
+
+These headers are unsigned. A client MUST NOT let one excuse what the receipt says (an
+`X-Malgra-Guard` header does not make a `frontier` receipt private); it MAY use them to show more
+detail once the receipt agrees.
+
+## 4. Auditing a ledger against receipts
+
+A receipt that carries `ledger_hash` commits the gateway to its history up to that point: every
+decision record with a `seq` up to `ledger_seq`, this request's own among them, is fixed by that one
+hash. A late record of the request (`late=1`, §1) comes after that point and is not. Anyone who
+kept receipts can therefore check a ledger they are shown later:
+
+1. Verify the ledger (specs/01 §5).
+2. For each receipt, verified as in §2: the ledger MUST contain a record whose `seq` equals the
+   receipt's `ledger_seq`, and that record's `hash` MUST equal the receipt's `ledger_hash`.
+
+A mismatch means the ledger shown is not the one the response was governed under: a record at or
+before that position was altered, removed or replaced after the receipt was issued. A ledger that
+ends before `ledger_seq` has been truncated. In a slice (specs/01 §5.2) the head record may belong to
+another tenant; such a receipt is reported as not checkable in that slice, not as a failure.
+
+A receipt that carries `tenant_seq` and `tenant_hash` commits the gateway in the same way to that
+tenant's own chain: the tenant's record with that `tseq` MUST have exactly that `hash`, and a slice
+of the tenant's records (specs/01 §5.3, tenant mode) MUST reach it. This check needs nothing but the
+tenant's own records and receipts.
+
+A gateway SHOULD set `ledger_hash` whenever it sets `ledger_seq`. A client SHOULD keep the receipts it
+receives. Receipts without `ledger_hash` are skipped by this audit.
+
+## 5. Refusals
+
+A request the gateway refuses SHOULD get a receipt as well, with `policy: block`, the reason code in
+`rule`, and `route` set to `none`. The holder can then show that a request was refused, why, and at
+which point of the ledger. The `rule` is the reason the decision record carries: the codes of
+specs/04 §6, specs/05 §5, specs/10 §7 and specs/11, `duplicate_keys`, `pii_block` (a PII rule set to
+block matched), `caller_unknown` (a credential no governance resolves to), `resolver_stale` (the
+gateway's map of callers is older than its staleness limit, specs/10 §3, so no governance can be
+trusted for the credential; not `caller_unknown`), `guard_block` (a customer guard's verified
+verdict refused it, specs/11 §2), `guard_unverified` (a verdict that does not verify, specs/11 §4),
+for a private answer `guard_unavailable` (the guard could not be reached) or
+`guard_private_answer_unverified` (it answered, but not verifiably), and `own_model_unavailable` (the
+caller asked for its account's own model and none could answer, specs/11 §3). An account's own
+rules refuse as `account.<name>` (specs/10 §7).
+
+When a client knows the request it sent, a receipt whose `request_sha256` is missing or differs
+from the client's own `canonical_sha256` of that body does not verify for it (§2 step 4); a null
+field is not a match. A gateway that issues no receipts for refusals says so in its
+documentation; the refusal is in the ledger either way.
+
+## 6. Vectors
+
+`vectors/receipt.json`: one receipt. `vectors/receipt-audit.json`: receipts that pin a ledger head,
+audited against the ledger they were issued under, against a ledger rewritten and re-signed after
+they were issued, and against one cut short. `vectors/tenant-chain/expected.json`: receipts that
+also pin a tenant's head (one of them for a refusal), audited against that tenant's slice.

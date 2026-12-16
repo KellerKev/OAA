@@ -1,0 +1,148 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Kevin Keller
+"""Reference writer for specs/12 (retention): what a gateway writes and deletes.
+
+Appends records the way a gateway does, including the fields of specs/12 §3 (`tprev_seq`,
+`tprev_ts`, `prev_ts`, a `ts` that never decreases), and deletes a prefix the way specs/12 §4 says
+(`Writer.prune`), including the one-off rule of §3.1 for a ledger whose start was written before
+those fields existed (`append(..., legacy=True)`), and restores from a backup the way specs/01 §3.1
+says (`Writer.restore`). The vectors in vectors/retention/ are written
+with it; the verifier is oaa_verify.verify_ledger.
+"""
+from __future__ import annotations
+
+from oaa_verify import DAY, GENESIS_PREV, LEDGER_PRUNED, LEDGER_RESTORED, TENANT_PRUNED, record_hash
+
+BASE = {"agent_id": None, "caller": None, "decision": None, "detail": None, "handle": None,
+        "on_behalf_of": None, "profile": None, "purpose": None, "req": None, "result": None,
+        "role": None, "target": None, "tenant": None}
+
+
+class PruneRefused(Exception):
+    """The writer will not delete: the rule named in the message forbids it."""
+
+
+# ------------------------------------------------------------------------------ the writer
+class Writer:
+    """A ledger as a gateway holds it: the records it still has, and the heads it continues."""
+
+    def __init__(self, key):
+        self.key = key
+        self.records: list[dict] = []
+        self.next_seq = 0
+        self.last_hash = GENESIS_PREV
+        self.last_ts = 0
+        self.heads: dict = {}     # tenant -> (next tseq, hash, seq, ts) of its last record
+        self.legacy_written = False
+        self.rotations: list[dict] = []           # specs/12 §6: kept, and served, after their part is gone
+        self.older_part_end: int | None = None   # specs/12 §3.1: seq of the first record written under §3
+
+    def append(self, ts: int, action: str, tenant: str | None = None, legacy: bool = False,
+               forged_ts: bool = False, forged_prev_ts: int | None = None, **fields) -> dict:
+        """legacy=True writes as a gateway did before specs/12 §3: no tprev_seq/tprev_ts/prev_ts, and ts
+        may step back. The first record written without it after legacy ones marks the older part's end.
+
+        forged_ts=True writes `ts` as given even when it is earlier than the record before it, and
+        `forged_prev_ts` writes that value as `prev_ts`: what a dishonest writer does (for vectors)."""
+        if legacy:
+            if self.older_part_end is not None:
+                raise ValueError("a gateway that writes the fields does not go back to not writing them")
+            self.legacy_written = True
+        else:
+            if not forged_ts:
+                ts = max(ts, self.last_ts)              # specs/12 §3: ts never decreases
+            if self.legacy_written and self.older_part_end is None:
+                self.older_part_end = self.next_seq
+        rec = dict(BASE, **fields, ts=ts, action=action, tenant=tenant, seq=self.next_seq, prev=self.last_hash)
+        if not legacy:
+            # specs/01 §2: when the record before this one was written; null on the first record
+            prev_ts = None if self.next_seq == 0 else self.last_ts
+            rec["prev_ts"] = forged_prev_ts if forged_prev_ts is not None else prev_ts
+        if tenant is not None:
+            tseq, tprev, pseq, pts = self.heads.get(tenant, (0, GENESIS_PREV, None, None))
+            rec.update(tseq=tseq, tprev=tprev)
+            if not legacy:
+                rec.update(tprev_seq=pseq, tprev_ts=pts)
+        h = record_hash(rec)
+        rec["hash"] = h
+        rec["sig"] = self.key.sign(h.encode("ascii")).hex()
+        if tenant is not None:
+            self.heads[tenant] = (rec["tseq"] + 1, h, rec["seq"], ts)
+        self.records.append(rec)
+        self.next_seq, self.last_hash, self.last_ts = rec["seq"] + 1, h, ts   # a legacy ts may go back
+        return rec
+
+    def rotate(self, ts: int, new_key, old_pub: str, new_pub: str) -> dict:
+        """A key rotation (specs/01 §7): signed with the old key; later records with the new one."""
+        rec = self.append(ts, "key_rotated", result="ok", decision="rotate", agent_id="operator",
+                          old_pubkey=old_pub, new_pubkey=new_pub)
+        self.rotations.append(rec)
+        self.key = new_key
+        return rec
+
+    def cut_for(self, now: int, retention_days: int) -> int | None:
+        """The furthest cut the period allows: the last record that is itself older than the period,
+        and, in the older part (where ts may step back), older than the period with all before it."""
+        limit = now - retention_days * DAY
+        cut = None
+        for r in self.records:
+            if r["ts"] > limit:
+                if self.older_part_end is not None and r["seq"] < self.older_part_end:
+                    break                               # nothing in the older part may pass a young record
+                continue
+            cut = r["seq"]
+        return cut
+
+    def prune(self, cut: int, now: int, retention_days: int) -> dict:
+        """Delete every record with seq < cut (specs/12 §4). The deletion's own records are
+        written first; only then are the old ones dropped."""
+        first = self.records[0]["seq"]
+        if not first < cut <= self.records[-1]["seq"]:
+            raise PruneRefused("the cut is outside the records held, or deletes nothing")
+        at_cut = self.records[cut - first]
+        if max(now, self.last_ts) - at_cut["ts"] < retention_days * DAY:
+            raise PruneRefused("the record at the cut is younger than the period")
+        gone, kept = self.records[:cut - first], self.records[cut - first:]
+        b = self.older_part_end
+        older = b is not None and first < b              # specs/12 §3.1: this deletion removes older-part records
+        if older:
+            if any(r["seq"] < b and max(now, self.last_ts) - r["ts"] < retention_days * DAY for r in gone):
+                raise PruneRefused("a record of the older part is younger than the period")
+        legacy_kept = [r for r in kept if (r.get("tseq") is not None and "tprev_ts" not in r) or "prev_ts" not in r]
+        if legacy_kept and not (older and all(r["seq"] < b for r in legacy_kept)):
+            raise PruneRefused("a record from the cut on was written before specs/12 §3 (no prev_ts or tprev fields)")
+        extra = {"older_part_end": b} if older else {}
+        p = self.append(now, LEDGER_PRUNED, result="ok", through_seq=cut - 1, through_hash=gone[-1]["hash"],
+                        cut_ts=at_cut["ts"], retention_days=retention_days, records=len(gone), **extra)
+        lost: dict = {}
+        for r in gone:
+            if r.get("tseq") is not None:
+                n, _ = lost.get(r["tenant"], (0, None))
+                lost[r["tenant"]] = (n + 1, r["tseq"])
+        for tenant in sorted(lost):
+            n, through_tseq = lost[tenant]
+            self.append(now, TENANT_PRUNED, tenant=tenant, result="ok", through_tseq=through_tseq,
+                        through_seq=cut - 1, retention_days=retention_days, records=n,
+                        **({"older_part": True} if older else {}))
+        self.records = self.records[cut - first:]       # only now are the old records dropped
+        return p
+
+    def restore(self, through_seq: int, ts: int, lost_through_seq: int | None = None,
+                lost_through_hash: str | None = None) -> dict:
+        """specs/01 §3.1: the ledger as a backup held it, up to `through_seq`, then the record that says
+        so. The records after it are gone; the chains go on from the backup's heads."""
+        first = self.records[0]["seq"]
+        self.records = self.records[:through_seq - first + 1]
+        last = self.records[-1]
+        self.next_seq, self.last_hash, self.last_ts = last["seq"] + 1, last["hash"], last["ts"]
+        self.heads = {}
+        for r in self.records:
+            if r.get("tseq") is not None:
+                self.heads[r["tenant"]] = (r["tseq"] + 1, r["hash"], r["seq"], r["ts"])
+        return self.append(ts, LEDGER_RESTORED, result="warn", agent_id="gateway",
+                           restored_through_seq=through_seq, lost_through_seq=lost_through_seq,
+                           lost_through_hash=lost_through_hash)
+
+    def lines(self, tenant: str | None = None) -> list[str]:
+        from oaa_verify import canonical
+        return [canonical(r) for r in self.records if tenant is None or r.get("tenant") == tenant]
