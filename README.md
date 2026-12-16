@@ -4,6 +4,8 @@
     <b>Verifiable evidence for AI governance</b>
     <br />
     <em>Open specifications for signed records of what AI agents and gateways did, verifiable offline with a public key.</em>
+    <br />
+    <a href="https://doi.org/10.5281/zenodo.25300180"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.25300180.svg" alt="DOI 10.5281/zenodo.25300180" /></a>
   </p>
 </p>
 
@@ -228,3 +230,7 @@ OAA builds on existing standards and sits next to several others:
 Version 1.1, final since 2026-12-16 (1.0: 2026-12-15), by [Kevin Keller](https://kevinkeller.org), author and editor. The core specifications
 change only through a new version (specs/00 §7); optional fields may be added at any time. The
 profiles (06 to 09) are documented as implemented and will be revised.
+
+To cite OAA, use the concept DOI [10.5281/zenodo.25300180](https://doi.org/10.5281/zenodo.25300180),
+which always resolves to the latest version, or version 1.1.0 itself:
+[10.5281/zenodo.25300181](https://doi.org/10.5281/zenodo.25300181). `CITATION.cff` has both.
