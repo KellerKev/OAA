@@ -50,7 +50,7 @@ flowchart LR
    with its signer's public key only where the agent or guard kept the token: the gateway records
    its `jti` and hashes, not the token. No access to the operator's systems is needed.
 
-Tool calls can travel over SMCP (08), an authenticated and encrypted channel, or over plain MCP
+Tool calls can travel over [SMCP](https://github.com/KellerKev/smcp) (08), an authenticated and encrypted channel, or over plain MCP
 through the gateway. Either way a tool call can carry a request attestation, and the gateway records
 its decision on it like any other.
 

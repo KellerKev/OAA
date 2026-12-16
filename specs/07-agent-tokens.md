@@ -64,5 +64,5 @@ one with **401**.
 
 ## 3. SMCP
 
-SMCP sessions (specs/08) authenticate inside the encrypted envelope with `{"api_key": …}` or
+[SMCP](https://github.com/KellerKev/smcp) sessions (specs/08) authenticate inside the encrypted envelope with `{"api_key": …}` or
 `{"token": …}`. The gateway answers with a session token that the agent echoes back as an opaque value.

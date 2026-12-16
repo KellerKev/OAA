@@ -152,7 +152,7 @@ The verified posture appears in the `X-Malgra-Sandbox` header and in the receipt
 
 ## 6. Vectors
 
-`vectors/sandbox-voucher.json`: a voucher without `cnf`. Wolfgang's launcher produces the identical
+`vectors/sandbox-voucher.json`: a voucher without `cnf`. [Wolfgang](https://github.com/KellerKev/wolfgang)'s launcher produces the identical
 token from the same key.
 
 `vectors/sandbox-voucher-bound.json`: a voucher with `cnf` and `image`, the test-only sandbox key, an

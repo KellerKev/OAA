@@ -1,6 +1,6 @@
 # 08 — SMCP (secure tool channel)
 
-SMCP is a WebSocket tool channel with a `handshake → auth → capability_discovery → tool_invoke`
+[SMCP](https://github.com/KellerKev/smcp) is a WebSocket tool channel with a `handshake → auth → capability_discovery → tool_invoke`
 flow. This profile has two versions, chosen per connection in the handshake:
 
 - **Profile version 1 = SMCP v3** (§1 to §8): a Fernet-encrypted, HMAC-signed envelope with keys

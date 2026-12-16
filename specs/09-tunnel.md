@@ -1,6 +1,6 @@
 # 09 — Inference tunnel
 
-Ordinary model traffic carried over an SMCP v3 connection (specs/08). A local proxy accepts requests
+Ordinary model traffic carried over an [SMCP](https://github.com/KellerKev/smcp) v3 connection (specs/08). A local proxy accepts requests
 from an agent that knows nothing about the gateway and forwards them through the tunnel. The agent's
 machine needs no model credentials: the session is authenticated, and the gateway holds the upstream
 keys.

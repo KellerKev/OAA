@@ -3,7 +3,7 @@
 A customer can have requests checked, and private requests answered, by **its own model**, so that no
 model belonging to the operator reads that text. The customer runs a **guard** service next to its
 model, in its own network, and the gateway reaches it through a tunnel. The gateway acts only on what
-the guard signs with the customer's own RSA key. Wolfgang's guard service is the reference guard.
+the guard signs with the customer's own RSA key. [Wolfgang](https://github.com/KellerKev/wolfgang)'s guard service is the reference guard.
 
 The same protocol also serves a guard that the operator runs for the customer, on a model provider or
 calling a provider the customer named. Such a guard reads the request as written, before the gateway
@@ -15,7 +15,7 @@ its model sees personal data unmasked.
 
 **Tunnel** means here: a connection the customer's side opens outward to the gateway's host, which
 ends there in a listener on a loopback address. It MUST be authenticated at both ends and encrypted.
-How it is built is outside this specification (specs/09 describes one such link, over SMCP v3; a
+How it is built is outside this specification (specs/09 describes one such link, over [SMCP](https://github.com/KellerKev/smcp) v3; a
 deployment may use its own authenticated links instead);
 what this specification relies on is only that nothing but the gateway can reach that listener (§7).
 

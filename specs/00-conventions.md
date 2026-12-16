@@ -12,7 +12,7 @@ and only when written in capitals.
 | Role | What it is |
 |---|---|
 | **Gateway** | Sits between agents and models or tools, applies governance, and writes decision records. Malgra is one gateway. |
-| **Agent** (client) | Sends inference requests and tool calls through a gateway. It may attest to what it checked before sending. Wolfgang is the reference agent. |
+| **Agent** (client) | Sends inference requests and tool calls through a gateway. It may attest to what it checked before sending. [Wolfgang](https://github.com/KellerKev/wolfgang) is the reference agent. |
 | **Launcher** | Starts an agent inside a sandbox and vouches for that sandbox (specs/05). |
 | **Guard** | A service that judges requests and signs its verdicts (specs/11): run by the customer next to the customer's own model, or by the operator for the customer, which the control plane tells the gateway (`operated_by`, specs/11 §1) and the gateway's statements and receipts then show (`guard_hosted`, specs/02 §5, specs/03 §1). |
 | **Control plane** | Tells a gateway which governance applies to which caller (specs/10). |

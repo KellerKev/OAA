@@ -147,7 +147,7 @@ Each tenant's `mcp_servers` is a list of at most 20 servers, each with: `name` (
 of `[a-z0-9-]`, starting with a letter, unique in the tenant), `url`, and optionally `headers` (at
 most 8), `timeout_ms`, `transport` (`streamable_http`, the default, or `smcp`), `hide_tools` (tools
 callers never get), and `link_secret` (a server behind one of the gateway's link listeners, specs/11
-§1). For `smcp`: `server_key` (the server's SMCP 4.0 identity key; the gateway then accepts no other)
+§1). For `smcp`: `server_key` (the server's [SMCP](https://github.com/KellerKev/smcp) 4.0 identity key; the gateway then accepts no other)
 or, for SMCP v3, `secret`; `api_key`; and either `person_namespace` (each call carries the namespace of
 the person the caller's key belongs to; a caller the control plane names nobody for is refused) or
 `namespace` (every call in that one namespace). Values in `headers`, `secret`, `api_key` and

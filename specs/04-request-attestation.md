@@ -6,7 +6,7 @@ whether it ran in a sandbox. The attestation is bound to one exact request body 
 once, so someone who has stolen an API key cannot skip the agent's checks and still present a valid
 attestation.
 
-Wolfgang signs attestations natively. An agent that cannot be changed can get them from a local
+[Wolfgang](https://github.com/KellerKev/wolfgang) signs attestations natively. An agent that cannot be changed can get them from a local
 signing proxy that sits in front of it.
 
 ## 1. Token
@@ -98,7 +98,7 @@ sandbox proof covers `mcp[]` (specs/05 §3).
 | Encrypted channel (specs/06) | inference | the same header, outside the sealed body; the hash binds the **decrypted** body |
 | Tunnel (specs/09) | inference | `attestation` field of the sealed `inference_request` frame |
 | MCP `POST /mcp`, `tools/call` | tool call | `params._attestation`, in every MCP protocol version the gateway serves |
-| SMCP `tool_invoke` (specs/08) | tool call | `attestation` field of the encrypted inner payload |
+| [SMCP](https://github.com/KellerKev/smcp) `tool_invoke` (specs/08) | tool call | `attestation` field of the encrypted inner payload |
 
 Only a JSON body can be attested. A request on another carrier, such as a multipart audio upload
 (`/v1/audio/transcriptions`), carries no attestation: a gateway MUST refuse it from a caller that
