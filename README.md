@@ -233,4 +233,6 @@ change only through a new version (specs/00 §7); optional fields may be added a
 profiles (06 to 09) are documented as implemented and will be revised.
 
 To cite OAA, use the concept DOI [10.5281/zenodo.25300180](https://doi.org/10.5281/zenodo.25300180),
-which always resolves to the latest version. `CITATION.cff` has it, and the DOI of each version.
+which always resolves to the latest version, or version 1.2.0 itself:
+[10.5281/zenodo.25385558](https://doi.org/10.5281/zenodo.25385558). `CITATION.cff` has both, and the
+DOI of each earlier version.
