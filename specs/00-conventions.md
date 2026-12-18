@@ -92,9 +92,18 @@ the amount.
 
 ## 7. Versioning
 
-These specifications are version 1.1, final since 2026-12-16. Version 1.1 adds specs/14: the receipt's
-`records` field and the witness documents (checkpoint and cosignature, told apart by `kind`). Everything
-in 1.0 (final since 2026-12-15) is unchanged, and a 1.0 verifier reads 1.1 evidence as 1.0. Formats that travel as tokens carry their own marker: `v1.`
+These specifications are version 1.2, final since 2026-12-18. Version 1.2 adds, all optionally: the
+receipt fields `caller_id`, `caller_key`, `policy_hash`, `detectors` and `sent_sha256` (specs/03 §1); the
+posture's `build` (specs/02 §1); the policy option `require_attested_requests` and its refusal
+`attestation_required`; the records `core_started` and `core_stopped` (specs/01 §4); and specs/15, a
+signer apart from the gateway. Everything in 1.1 is unchanged, and a 1.1 verifier reads 1.2 evidence
+as 1.1.
+
+Version 1.1 (final since 2026-12-16) added specs/14: the receipt's `records` field and the witness
+documents (checkpoint and cosignature, told apart by `kind`). Everything in 1.0 (final since
+2026-12-15) is unchanged, and a 1.0 verifier reads 1.1 evidence as 1.0.
+
+Formats that travel as tokens carry their own marker: `v1.`
 for receipts, `sbx1.` for vouchers together with `"v": 1` in the voucher body, and
 `protocol_version` in SMCP. A verifier MUST reject a marker it does not know.
 

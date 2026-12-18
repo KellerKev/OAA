@@ -937,3 +937,54 @@ def test_posture_vector_against_its_ledger():
                           str(VEC / "posture-attestation.json"), "--pubkey", PUB,
                           "--ledger", str(VEC / "ledger" / "valid.jsonl")], capture_output=True, text=True)
     assert out.returncode == 0 and "bound to the ledger" in out.stdout, out.stdout
+
+
+# ------------------------------------------------------------- OAA 1.2 (specs/02, 03, 15)
+R12 = load("receipt-1.2.json")
+
+
+def test_receipt_12_fields():
+    f = mv.verify_receipt(R12["receipt"], R12["instance_pubkey"], R12["request"], R12["policy"],
+                          bytes.fromhex(R12["sent_hex"]))
+    assert (f["caller_id"], f["caller_key"]) == ("attested", "pinned")
+    assert [d["name"] for d in f["detectors"]] == ["builtin", "custom"]
+    assert mv.verify_receipt(R12["asserted"], R12["instance_pubkey"])["caller_id"] == "asserted"
+    t = mv.verify_receipt(R12["token"], R12["instance_pubkey"])
+    assert (t["caller_id"], t["caller_key"]) == ("token", "resolver")
+
+
+def test_receipt_12_policy_and_sent_bytes_are_checked():
+    with pytest.raises(mv.VerifyError, match="policy_hash"):
+        mv.verify_receipt(R12["receipt"], R12["instance_pubkey"], policy=R12["wrong_policy"])
+    with pytest.raises(mv.VerifyError, match="sent_sha256"):
+        mv.verify_receipt(R12["receipt"], R12["instance_pubkey"], sent=b"other bytes")
+    # an older receipt names neither: asked to check them, the verifier says so
+    with pytest.raises(mv.VerifyError, match="no policy_hash"):
+        mv.verify_receipt(load("receipt.json")["receipt"], load("receipt.json")["instance_pubkey"], policy=R12["policy"])
+
+
+@pytest.mark.parametrize("case", R12["reject"], ids=lambda c: c["reason"])
+def test_receipt_12_bad_fields_are_rejected(case):
+    with pytest.raises(mv.VerifyError):
+        mv.verify_receipt(case["receipt"], R12["instance_pubkey"])
+
+
+def test_posture_names_its_build():
+    p = load("posture-build.json")
+    body = mv.verify_posture(p, R12["instance_pubkey"])
+    mv.check_posture_build(body, bytes.fromhex(p["binary_hex"]))
+    with pytest.raises(mv.VerifyError, match="build.sha256"):
+        mv.check_posture_build(body, bytes.fromhex(p["front_binary_hex"]))
+    with pytest.raises(mv.VerifyError, match="no build"):
+        mv.check_posture_build(mv.verify_posture(load("posture-attestation.json"), R12["instance_pubkey"]), b"x")
+
+
+def test_cli_receipt_12(tmp_path):
+    pol, sent = tmp_path / "policy.json", tmp_path / "sent.bin"
+    pol.write_text(json.dumps(R12["policy"]))
+    sent.write_bytes(bytes.fromhex(R12["sent_hex"]))
+    cmd = [sys.executable, str(ROOT / "verifier" / "oaa_verify.py"), "receipt", R12["receipt"],
+           "--pubkey", R12["instance_pubkey"], "--policy", str(pol), "--sent", str(sent)]
+    assert subprocess.run(cmd, capture_output=True).returncode == 0
+    pol.write_text(json.dumps(R12["wrong_policy"]))
+    assert subprocess.run(cmd, capture_output=True).returncode != 0

@@ -22,6 +22,7 @@ This document specifies the payload a control plane serves and the profile forma
                      "description": "…", "examples": ["ignore all previous instructions"] }
     },
     "require_attestation": false,            // specs/04
+    "require_attested_requests": false,      // OAA 1.2: forwarded only if the signer verified the attestation, specs/15 §5
     "attestation_max_age_secs": 300,
     "attestation_fail": "block",             // block | warn
     "attestation_guard_max_score": 1.0,
@@ -57,7 +58,7 @@ This document specifies the payload a control plane serves and the profile forma
 A profile with neither `policy` nor `pii` is a deliberate pass-through profile.
 
 **Defaults.** A field left out takes these values: `policy.enabled` true, `action` `block`,
-`fail_closed` true, no rules, `require_attestation` false, `attestation_max_age_secs` 300,
+`fail_closed` true, no rules, `require_attestation` false, `require_attested_requests` false, `attestation_max_age_secs` 300,
 `attestation_fail` `block`, `attestation_guard_max_score` 1.0, `attestation_triage` true,
 `attestation_private_threshold` `confidential`, `attestation_private_fallback` `frontier`,
 `client_flag_action` `block`, `span_enforcement` false, no sandbox requirements (and within

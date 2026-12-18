@@ -9,9 +9,9 @@ Implements the verification procedures of the OAA specifications
 dependency is `cryptography`.
 
     python oaa_verify.py ledger audit.jsonl --pubkey <hex> [--allow-gaps | --tenant <id>] [--rotations keys.json]
-    python oaa_verify.py receipt '<v1.…>' --pubkey <hex>
+    python oaa_verify.py receipt '<v1.…>' --pubkey <hex> [--request req.json] [--policy policy.json] [--sent sent.bin]
     python oaa_verify.py audit audit.jsonl --receipts receipts.txt --pubkey <hex> [--tenant <id>]
-    python oaa_verify.py attestation attestation.json --pubkey <hex> [--ledger audit.jsonl]
+    python oaa_verify.py attestation attestation.json --pubkey <hex> [--ledger audit.jsonl] [--binary <file>]
     python oaa_verify.py voucher '<sbx1.…>' --launcher <id>=<hex> [--now <unix>]
     python oaa_verify.py request-attestation '<jwt>' --key agent.pub.pem --body body.json \
         [--aud <audience>] [--launcher <id>=<hex>] [--now <unix>]
@@ -712,8 +712,50 @@ def _retained_ledger(first: dict, start: int, prunes: list, firsts: dict, tprune
 
 
 # -------------------------------------------------------------- receipts
-def verify_receipt(receipt: str, pubkey_hex: str, request=None) -> dict:
-    """Verify an `X-Malgra-Receipt` (specs/03); return its facts."""
+CALLER_IDS = ("attested", "token", "asserted")
+CALLER_KEYS = ("pinned", "resolver")
+
+
+def _hex64(v) -> bool:
+    return isinstance(v, str) and len(v) == 64 and all(c in "0123456789abcdef" for c in v)
+
+
+def check_receipt_12(facts: dict, policy=None, sent: bytes | None = None) -> None:
+    """The OAA 1.2 fields of a receipt (specs/03 §2 step 6), where present. `policy`: the policy
+    document the holder has, checked against `policy_hash`; `sent`: the bytes sent to the provider,
+    checked against `sent_sha256`."""
+    cid = facts.get("caller_id")
+    if cid is not None and cid not in CALLER_IDS:
+        raise VerifyError(f"caller_id '{cid}' is not attested, token or asserted")
+    if "caller_key" in facts:
+        if cid not in ("attested", "token"):
+            raise VerifyError("caller_key on a receipt whose caller_id is not attested or token")
+        if facts["caller_key"] not in CALLER_KEYS:
+            raise VerifyError(f"caller_key '{facts['caller_key']}' is not pinned or resolver")
+    elif cid in ("attested", "token"):
+        raise VerifyError(f"caller_id {cid} without caller_key")
+    for f in ("policy_hash", "sent_sha256"):
+        if f in facts and not _hex64(facts[f]):
+            raise VerifyError(f"{f} is not 64 lowercase hex characters")
+    if "detectors" in facts:
+        d = facts["detectors"]
+        if not isinstance(d, list) or not all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in d):
+            raise VerifyError("detectors is not an array of objects with a name")
+    if policy is not None:
+        if "policy_hash" not in facts:
+            raise VerifyError("the receipt names no policy_hash to check the policy against")
+        if facts["policy_hash"] != canonical_sha256(policy):
+            raise VerifyError("the receipt's policy_hash is not of this policy document")
+    if sent is not None:
+        if "sent_sha256" not in facts:
+            raise VerifyError("the receipt names no sent_sha256 to check the sent bytes against")
+        if facts["sent_sha256"] != hashlib.sha256(sent).hexdigest():
+            raise VerifyError("the receipt's sent_sha256 is not of these bytes")
+
+
+def verify_receipt(receipt: str, pubkey_hex: str, request=None, policy=None, sent: bytes | None = None) -> dict:
+    """Verify an `X-Malgra-Receipt` (specs/03); return its facts. With `policy` (the policy document)
+    and `sent` (the bytes sent to the provider) also the OAA 1.2 hashes that name them."""
     parts = receipt.strip().split(".")
     if len(parts) != 3:
         raise VerifyError("receipt is not <version>.<body>.<sig>")
@@ -733,6 +775,7 @@ def verify_receipt(receipt: str, pubkey_hex: str, request=None) -> dict:
         raise VerifyError("not a receipt: the signed body has no route and policy")
     if request is not None and facts.get("request_sha256") != canonical_sha256(request):
         raise VerifyError("the receipt is not for this request (request_sha256)")
+    check_receipt_12(facts, policy, sent)
     return facts
 
 
@@ -1138,7 +1181,22 @@ def verify_posture(doc: dict, pinned_pubkey_hex: str) -> dict:
         raise VerifyError("attestation body names a different key than its envelope")
     if not ed25519_ok(pub, canonical(body).encode("utf-8"), sig):
         raise VerifyError("attestation signature invalid")
+    for f in ("build", "front_build"):
+        if f in body:
+            b = body[f]
+            if not isinstance(b, dict) or not (b.get("sha256") is None or _hex64(b.get("sha256"))):
+                raise VerifyError(f"{f} is not an object with a 64-hex sha256")
     return body
+
+
+def check_posture_build(body: dict, binary: bytes) -> None:
+    """specs/02 §2 step 7 (OAA 1.2): the posture's `build.sha256` is the hash of the binary the
+    verifier trusts (published, or rebuilt from `build.source` at `build.commit`)."""
+    b = body.get("build")
+    if not isinstance(b, dict) or not b.get("sha256"):
+        raise VerifyError("the posture names no build to check the binary against")
+    if b["sha256"] != hashlib.sha256(binary).hexdigest():
+        raise VerifyError("the posture's build.sha256 is not of this binary")
 
 
 def _detail_value(detail, key: str):
@@ -1626,12 +1684,16 @@ def main(argv=None) -> int:
     p = sub.add_parser("receipt", help="verify an X-Malgra-Receipt value")
     p.add_argument("receipt")
     p.add_argument("--pubkey", required=True)
+    p.add_argument("--request", help="the request body you sent (JSON): check request_sha256")
+    p.add_argument("--policy", help="your policy document (JSON): check policy_hash (OAA 1.2)")
+    p.add_argument("--sent", help="the bytes sent to the provider: check sent_sha256 (OAA 1.2)")
 
     p = sub.add_parser("attestation", help="verify a posture attestation document")
     p.add_argument("file")
     p.add_argument("--pubkey", required=True, help="the pinned instance key")
     p.add_argument("--ledger", help="the ledger: check the binding and the config_hash against it (specs/02 §2)")
     p.add_argument("--rotations", help="the gateway's key rotation records, for --ledger")
+    p.add_argument("--binary", help="the binary you trust (published or rebuilt): check build.sha256 (OAA 1.2)")
 
     p = sub.add_parser("statement", help="verify a governance statement for a caller (specs/02 §5)")
     p.add_argument("file")
@@ -1749,10 +1811,16 @@ def main(argv=None) -> int:
                 print(f"seq {r.seq}: {r.old} -> {r.new}")
             print(f"OK {len(rots) - at} rotation(s) followed from the pinned key; current key {keys[-1]}")
         elif a.cmd == "receipt":
-            print(json.dumps(verify_receipt(a.receipt, a.pubkey), indent=2, ensure_ascii=False))
+            req = loads_strict(_read(a.request)) if a.request else None
+            pol = loads_strict(_read(a.policy)) if a.policy else None
+            sent = open(a.sent, "rb").read() if a.sent else None
+            print(json.dumps(verify_receipt(a.receipt, a.pubkey, req, pol, sent), indent=2, ensure_ascii=False))
         elif a.cmd == "attestation":
             body = verify_posture(loads_strict(_read(a.file)), a.pubkey)
             print(json.dumps(body, indent=2, ensure_ascii=False))
+            if a.binary:
+                check_posture_build(body, open(a.binary, "rb").read())
+                print("OK the posture's build is this binary")
             if a.ledger:
                 extra = load_rotations(_read(a.rotations)) if a.rotations else None
                 notes = check_posture_ledger(body, _read(a.ledger).splitlines(), a.pubkey, extra)

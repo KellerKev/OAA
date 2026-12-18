@@ -33,6 +33,7 @@ configuration can be checked by someone other than its callers.
     "audit": { "enabled": true, "fsync": true, "on_failure": "serve",
                "retention_days": 400, "prune": false, "retention_hold": false,
                "time_source": "…", "clock_synced": true },
+    "build": { "source": "https://…", "commit": "<40 hex>", "sha256": "<64 hex>" },   // OAA 1.2
     "pubkey": "<instance public key, hex>"
   },
   "sig": "<hex ed25519 over canonical(attestation)>",
@@ -79,6 +80,14 @@ configuration can be checked by someone other than its callers.
   All but `clock_synced` are configuration and are covered by `config_hash`. A gateway that does
   not implement specs/12 leaves out `prune` and `retention_hold`, and its `first_seq` is 0. A
   gateway that does not state any of them leaves `audit` out.
+- `build` (OAA 1.2, optional) names the code that holds the instance key: `source`, where its source
+  is published (a URL, or `null` when it is not public); `commit`, the revision it was built from
+  (`null` when unknown); `sha256`, the hex SHA-256 of the binary that runs. With the signer apart from
+  the gateway (specs/15) it names the signer's build, and the front's own statement about its build is
+  `front_build`, of the same shape. A verifier that holds the published binary, or rebuilds `source`
+  at `commit` with the reproducible build its publisher documents, checks `sha256`. Until a hardware
+  quote names the same hash, `build` is the gateway's statement; it binds the gateway to a build that a
+  later audit can compare with what runs.
 - `subsystems` is informative. Its keys depend on the gateway, so a verifier SHOULD NOT reject an
   attestation because of keys it does not know.
 - When the gateway applies a strict security profile, the attestation SHOULD say so
@@ -100,6 +109,9 @@ configuration can be checked by someone other than its callers.
 6. With the full ledger (not a slice), `ledger.first_seq` MUST NOT be greater than the `seq` of the
    ledger's first record: a posture cannot say records were deleted that the ledger still holds.
 
+7. With the binary the verifier trusts (published, or rebuilt), `build.sha256` MUST equal its SHA-256.
+   `build`, where present, MUST be an object whose `sha256` is 64 lowercase hex characters or `null`.
+
 Steps 1 to 3 need only the pinned key. Steps 4 to 6 need the ledger up to the posture's head; the
 reference verifier makes them with `oaa_verify.py attestation <file> --pubkey <hex> --ledger <file>`.
 
@@ -118,7 +130,7 @@ reference verifier makes them with `oaa_verify.py attestation <file> --pubkey <h
 
 ## 4. Vector
 
-`vectors/posture-attestation.json`.
+`vectors/posture-attestation.json`; with `build` (OAA 1.2), `vectors/posture-build.json`.
 
 ## 5. Governance statement for callers
 

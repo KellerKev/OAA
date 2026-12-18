@@ -44,6 +44,20 @@ they do not apply.
 OAA 1.1 adds `records`, the number of this request's records up to `ledger_seq`
 (specs/14 §1). A 1.0 verifier ignores it, as it ignores any field it does not know (specs/00 §7).
 
+OAA 1.2 adds what the gateway observed while it forwarded the request to a model. With the signer
+apart from the gateway (specs/15), these are the signer's own observations, never the front's report.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `caller_id` | string | How the caller was identified: `attested` (the signer verified a request attestation, specs/04, over the very body it forwarded, with an asymmetric agent key), `token` (the signer verified the caller's agent token, specs/07, with the issuer's public key), or `asserted` (the gateway's word: an API key mapped to an identity, a shared-secret token or attestation the signer has no key to check, or nothing). |
+| `caller_key` | string | Only with `caller_id` `attested` or `token`: where the key the signer checked with came from, `pinned` (the signer's own configuration) or `resolver` (the control plane supplied it at run time, specs/10 §3). |
+| `policy_hash` | string | `canonical_sha256` of the policy document the request was governed by (specs/10 §1, the `policy` object as the gateway applied it). A tenant that holds its policy document checks its own receipts against it: a swapped or weakened policy shows. |
+| `detectors` | array | The personal-data detectors that ran on the request, one object each, with `name` and, by kind of detector: `version` (built-in detectors: the implementation and its version), `kinds`, `count`, `model`, and `hash` (`canonical_sha256` of its patterns or of its configuration and prompt). A detector named `front` counts values the gateway's own checks found and handed in for masking. Absent when nothing was masked. |
+| `sent_sha256` | string | Hex SHA-256 of the request body bytes sent to the model provider, after masking. The provider's own log of the request, or a recording of it, can be checked against it. |
+
+They are present only on a receipt for a request that was forwarded (`route` `local` or `frontier`),
+and left out, not set to `null`, otherwise. A verifier that does not know them ignores them.
+
 ## 2. Verifying
 
 1. Split on `.` into exactly three parts. The first MUST be `v1`.
@@ -56,6 +70,12 @@ OAA 1.1 adds `records`, the number of this request's records up to `ledger_seq`
 5. To tie the receipt to the record: the posture attestation that has the same `config_hash`, and a
    full ledger verification up to at least `ledger_seq`, place the response within the verified
    history. With `ledger_hash`, §4 makes that check exact.
+6. OAA 1.2 fields, where present: `caller_id` MUST be `attested`, `token` or `asserted`;
+   `caller_key` MUST be present exactly when `caller_id` is `attested` or `token`, and then be
+   `pinned` or `resolver`; `policy_hash` and `sent_sha256` MUST be 64 lowercase hex characters; `detectors` MUST be
+   an array of objects that each carry a string `name`. When the verifier holds the policy document,
+   `policy_hash` MUST equal its `canonical_sha256`; when it holds the bytes sent to the provider,
+   `sent_sha256` MUST equal their SHA-256.
 
 ## 3. Response headers
 
@@ -120,9 +140,10 @@ gateway's map of callers is older than its staleness limit, specs/10 §3, so no 
 trusted for the credential; not `caller_unknown`), `guard_block` (a customer guard's verified
 verdict refused it, specs/11 §2), `guard_unverified` (a verdict that does not verify, specs/11 §4),
 for a private answer `guard_unavailable` (the guard could not be reached) or
-`guard_private_answer_unverified` (it answered, but not verifiably), and `own_model_unavailable` (the
-caller asked for its account's own model and none could answer, specs/11 §3). An account's own
-rules refuse as `account.<name>` (specs/10 §7).
+`guard_private_answer_unverified` (it answered, but not verifiably), `own_model_unavailable` (the
+caller asked for its account's own model and none could answer, specs/11 §3) and, since 1.2,
+`attestation_required` (the policy requires requests the signer verified as attested, specs/15 §5,
+and this one was not). An account's own rules refuse as `account.<name>` (specs/10 §7).
 
 When a client knows the request it sent, a receipt whose `request_sha256` is missing or differs
 from the client's own `canonical_sha256` of that body does not verify for it (§2 step 4); a null
@@ -135,3 +156,5 @@ documentation; the refusal is in the ledger either way.
 audited against the ledger they were issued under, against a ledger rewritten and re-signed after
 they were issued, and against one cut short. `vectors/tenant-chain/expected.json`: receipts that
 also pin a tenant's head (one of them for a refusal), audited against that tenant's slice.
+`vectors/receipt-1.2.json`: a receipt with the OAA 1.2 fields, with the policy document and the sent
+bytes it names, and receipts whose 1.2 fields a verifier must reject.

@@ -94,11 +94,11 @@ python verifier/oaa_verify.py ledger vectors/ledger/tampered.jsonl --pubkey $KEY
 |---|---|
 | **An agent** that signs its own checks | specs 04 to 08; [Wolfgang](https://github.com/KellerKev/wolfgang) is the reference |
 | **An audit tool** that checks any OAA gateway | specs 01 to 03 and the offline verifier |
-| **A gateway** whose evidence others can verify | all fifteen, and the vectors to test against |
+| **A gateway** whose evidence others can verify | all sixteen, and the vectors to test against |
 
 ## Specifications
 
-**Core, version 1.1.** These define the evidence and how it is verified.
+**Core, version 1.2.** These define the evidence and how it is verified.
 
 | # | Document | What it covers |
 |---|---|---|
@@ -113,6 +113,7 @@ python verifier/oaa_verify.py ledger vectors/ledger/tampered.jsonl --pubkey $KEY
 | 12 | [Retention](specs/12-retention.md) | Deleting records older than a stated period without breaking the chain, and showing that what went was old enough |
 | 13 | [Evidence packs](specs/13-evidence-packs.md) | A report about one tenant, sealed by a signed record on that tenant's chain, with the gateway's posture inside |
 | 14 | [Witnesses and complete records](specs/14-witnesses.md) | Receipts that count their request's records, and independent witnesses that countersign the ledger head (1.1) |
+| 15 | [The signer apart from the gateway](specs/15-split-signer.md) | Keys, ledger and forwarding in a small separate process; what it refuses to sign; what only it states in a receipt (1.2) |
 
 **Profiles, as implemented.** These document the transports the reference implementations use
 today. Each states its known limitations, and each is to be revised in a later version; the core
@@ -227,10 +228,9 @@ OAA builds on existing standards and sits next to several others:
 
 ## Status
 
-Version 1.1, final since 2026-12-16 (1.0: 2026-12-15), by [Kevin Keller](https://kevinkeller.org), author and editor. The core specifications
+Version 1.2, final since 2026-12-18 (1.1: 2026-12-16, 1.0: 2026-12-15), by [Kevin Keller](https://kevinkeller.org), author and editor. The core specifications
 change only through a new version (specs/00 §7); optional fields may be added at any time. The
 profiles (06 to 09) are documented as implemented and will be revised.
 
 To cite OAA, use the concept DOI [10.5281/zenodo.25300180](https://doi.org/10.5281/zenodo.25300180),
-which always resolves to the latest version, or version 1.1.0 itself:
-[10.5281/zenodo.25300181](https://doi.org/10.5281/zenodo.25300181). `CITATION.cff` has both.
+which always resolves to the latest version. `CITATION.cff` has it, and the DOI of each version.

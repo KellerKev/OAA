@@ -836,6 +836,119 @@ def main() -> None:
     retention_vectors()
     evidence_pack_vectors()
     witness_vectors(recs, events, receipt_body)
+    split_signer_vectors(recs, receipt_body)
+
+
+# ------------------------------------------------------------- the signer apart (specs/15, OAA 1.2)
+def split_signer_vectors(recs: list, receipt_body: dict) -> None:
+    """A receipt with the OAA 1.2 fields, a posture that names its build, and what a signer refuses
+    to sign or write for a front (specs/02 §1, specs/03 §1, specs/15)."""
+    policy = {"action": "block", "attestation_fail": "block", "enabled": True, "fail_closed": True,
+              "require_attestation": True, "require_attested_requests": True,
+              "rules": {"injection": {"description": "instructions to ignore the rules", "enabled": True,
+                                      "examples": ["ignore all previous instructions"], "severity": "high"}}}
+    custom = [{"name": "EMPLOYEE_ID", "pattern": "EMP-[0-9]{6}"}]
+    request = {"messages": [{"content": "mail jane.doe@example.org about EMP-004711", "role": "user"}],
+               "model": "frontier-1"}
+    # what reached the provider: the same request, masked
+    sent = json.dumps({"messages": [{"content": "mail [EMAIL_1] about [EMPLOYEE_ID_1]", "role": "user"}],
+                       "model": "frontier-1"}, separators=(",", ":")).encode("utf-8")
+    detectors = [{"kinds": ["EMAIL", "IBAN", "PHONE"], "name": "builtin", "version": "reference-core 0.1.0"},
+                 {"count": 1, "hash": canonical_sha256(custom), "name": "custom"}]
+    body = dict(receipt_body, ledger_seq=4, ledger_hash=recs[4]["hash"], req="0f1e2d3c4b5a6978",
+                request_sha256=canonical_sha256(request), model="frontier-1",
+                pii="tokenize; redactions=2; kinds=EMAIL,EMPLOYEE_ID", caller_id="attested", caller_key="pinned",
+                policy_hash=canonical_sha256(policy), detectors=detectors,
+                sent_sha256=hashlib.sha256(sent).hexdigest(), ver="1.75.0")
+
+    def sign(b: dict) -> str:
+        c = canonical(b).encode("utf-8")
+        return f"v1.{b64url(c)}.{INSTANCE.sign(c).hex()}"
+
+    def without(b: dict, *keys) -> dict:
+        return {k: v for k, v in b.items() if k not in keys}
+
+    canon = canonical(body)
+    write_json("receipt-1.2.json", {
+        "description": "A receipt with the OAA 1.2 fields (specs/03 §1): how the caller was identified, the "
+                       "policy hash, the detectors and the hash of the bytes sent to the provider. `policy` is "
+                       "the document `policy_hash` is of, `sent_hex` the bytes `sent_sha256` is of. Every "
+                       "receipt under `reject` is validly signed and MUST be rejected (specs/03 §2 step 6). "
+                       "Test-only key.",
+        "instance_pubkey": pub_hex(INSTANCE),
+        "request": request,
+        "policy": policy,
+        "sent_hex": sent.hex(),
+        "body": body,
+        "canonical": canon,
+        "receipt": sign(body),
+        "asserted": sign(dict(without(body, "caller_key"), caller_id="asserted")),
+        "token": sign(dict(body, caller_id="token", caller_key="resolver")),
+        "wrong_policy": dict(policy, require_attested_requests=False),
+        "reject": [
+            {"reason": "caller_id is not attested, token or asserted", "receipt": sign(dict(without(body, "caller_key"), caller_id="verified"))},
+            {"reason": "caller_key with caller_id asserted", "receipt": sign(dict(body, caller_id="asserted"))},
+            {"reason": "caller_id attested without caller_key", "receipt": sign(without(body, "caller_key"))},
+            {"reason": "caller_id token without caller_key", "receipt": sign(dict(without(body, "caller_key"), caller_id="token"))},
+            {"reason": "caller_key is not pinned or resolver", "receipt": sign(dict(body, caller_key="front"))},
+            {"reason": "policy_hash is not 64 lowercase hex", "receipt": sign(dict(body, policy_hash="sha256:" + body["policy_hash"]))},
+            {"reason": "sent_sha256 is not 64 lowercase hex", "receipt": sign(dict(body, sent_sha256=body["sent_sha256"].upper()))},
+            {"reason": "detectors is not an array of named objects", "receipt": sign(dict(body, detectors=["builtin"]))},
+        ],
+    })
+
+    binary = b"oaa test vector: the signer's binary"
+    front = b"oaa test vector: the front's binary"
+    attestation = {"bind": "127.0.0.1", "build": {"commit": "1" * 40, "sha256": hashlib.sha256(binary).hexdigest(),
+                                                  "source": "https://example.org/signer.git"},
+                   "config_hash": receipt_body["config_hash"],
+                   "front_build": {"commit": None, "sha256": hashlib.sha256(front).hexdigest(), "source": None},
+                   "instance_id": "gw-test-1", "ledger": {"first_seq": 0, "head_hash": recs[-1]["hash"], "next_seq": 5},
+                   "loopback": True, "name": "test gateway", "pubkey": pub_hex(INSTANCE),
+                   "ts": 1767225630, "version": "1.75.0"}
+    write_json("posture-build.json", {
+        "description": "A posture attestation that names the signer's build and the front's (specs/02 §1, OAA 1.2). "
+                       "`binary_hex` is the binary `build.sha256` is of, `front_binary_hex` the one "
+                       "`front_build.sha256` is of. Test-only key.",
+        "binary_hex": binary.hex(),
+        "front_binary_hex": front.hex(),
+        "document": {"attestation": attestation, "pubkey": pub_hex(INSTANCE),
+                     "sig": INSTANCE.sign(canonical(attestation).encode("utf-8")).hex()},
+    })
+
+    hash_of = recs[2]["hash"]
+    write_json("split-signer.json", {
+        "description": "What a signer apart from the gateway refuses from its front (specs/15 §2, §3): documents "
+                       "that would read as a receipt, a decision record or a witness document, messages without "
+                       "a known prefix (a record's 64-hex hash among them), and records only the signer writes. "
+                       "The `sign` lists are what it signs.",
+        "documents": {
+            "sign": [
+                {"field": "attestation", "body": {"config_hash": receipt_body["config_hash"], "ledger": {"next_seq": 5}, "ts": 1}},
+                {"field": "statement", "body": {"kind": "governance", "ts": 1}},
+            ],
+            "refuse": [
+                {"field": "receipt", "body": {"ts": 1}},
+                {"field": "attestation", "body": {"policy": "allow", "route": "frontier", "ts": 1}},
+                {"field": "statement", "body": {"request_sha256": "0" * 64, "ts": 1}},
+                {"field": "statement", "body": {"hash": hash_of, "prev": recs[1]["hash"], "seq": 2}},
+                {"field": "statement", "body": {"kind": "checkpoint", "log": "gateway.example/gw-test-1"}},
+                {"field": "attestation", "body": {"kind": "governance", "ts": 1}},
+            ],
+        },
+        "messages": {
+            "prefixes": ["oaa-guard-request-v1\n", "oaa-channel-2\n", "oaa-channel-3\n",
+                         "smcp-4 server\n", "smcp-4 client\n"],
+            "sign_hex": [b"oaa-guard-request-v1\nabc".hex(), b"smcp-4 server\nsmcp-4\nagent".hex()],
+            "refuse_hex": [hash_of.encode().hex(), b'{"seq":2}'.hex(), b"anything else".hex(),
+                           b"smcp-4 other\nabc".hex()],
+        },
+        "records": {
+            "write": ["gateway_started", "gateway_stopped", "config_changed", "attestation_rejected"],
+            "refuse": ["key_rotated", "ledger_pruned", "tenant_pruned", "ledger_restored", "ledger_recovered",
+                       "witness_refused", "inference_allowed", "core_started", "core_stopped"],
+        },
+    })
 
 
 # ------------------------------------------------------------- witnesses (specs/14, OAA 1.1)

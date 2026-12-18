@@ -171,6 +171,8 @@ A `decision` or `result` the table does not list for an action is read in the sa
 | `tenant_pruned` | `ok` | | on a tenant's chain: that tenant's records the same deletion removes (specs/12 §4) |
 | `ledger_restored` | `warn` | | the ledger was restored from a backup and lost the records after it (§3.1) |
 | `gateway_stopped` | `ok` | | `reason=signal`: the gateway was told to stop and stopped in order |
+| `core_started` | `ok` | | the signer apart from the gateway started (OAA 1.2, specs/15 §3): its version in `detail` |
+| `core_stopped` | `ok` | | the signer apart from the gateway was told to stop (specs/15 §3) |
 | `config_changed` | `ok` | | `config_hash=<64 hex\|none> prior=<64 hex\|none> cause=control_plane\|reload\|patch` (§4.1) |
 | `audit_exported` | `ok` | | `tenant=<t\|*> action=<a\|*> seq=<first>-<last> records=<n> exports=<k>`; `caller` is the credential that read (§4.1) |
 | `ledger_recovered` | `warn` | | `lost=<n> since_ts=<ts>`: records that could not be written, and the `ts` the first of them would have carried (§3) |
