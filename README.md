@@ -3,26 +3,44 @@
   <p align="center">
     <b>Verifiable evidence for AI governance</b>
     <br />
-    <em>Open specifications for signed records of what AI agents and gateways did, verifiable offline with a public key.</em>
+    <em>Keep confidential, sensitive and personal data away from the models that must not receive it, and prove that it was kept away, with signed records anyone can verify offline.</em>
     <br />
     <a href="https://doi.org/10.5281/zenodo.25300180"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.25300180.svg" alt="DOI 10.5281/zenodo.25300180" /></a>
   </p>
 </p>
 
-## Why OAA
+## The problem
 
-AI agents increasingly read company data, call tools and send requests to models on behalf of
-people. The providers of the systems in between assert that personal data was masked and that
-policy was enforced. No one outside the provider can confirm it: the rules are not visible, and
-conventional logs can be altered by whoever operates them.
+Many organisations are not permitted to send confidential, sensitive or personal data to models
+outside their control, or to particular models. Contracts, professional secrecy, data-protection
+law and sector rules forbid it. Their staff and their agents use AI regardless.
 
-For organisations that handle confidential data, an assertion is not sufficient. Customers,
-auditors and regulators require evidence, and today they receive dashboards and contractual
-assurances.
+Such an organisation needs two things:
 
-OAA replaces the assertion with evidence. Agents sign the controls they applied, the gateway between
-agents and models signs every decision it makes, and any third party can verify all of it offline,
-without access to the operator's systems.
+1. **To stop it.** Before a request reaches a model, personal data is masked or the request is
+   refused, and the request goes only to a model that policy permits for that data.
+2. **To prove it.** Afterwards, it must be able to show a customer, an auditor or a regulator that
+   the data was not shared with those models.
+
+Masking and routing address the first. The second is where compliance usually fails: what remains
+is the provider's assurance, a dashboard, or a log that whoever operates it can alter. None of these
+is evidence a third party can check.
+
+## What OAA does
+
+OAA specifies both. A gateway between agents and models applies the organisation's policy to every
+request: it masks personal data, refuses what must not leave, and routes each request only to a
+permitted model. It then signs each decision into a tamper-evident ledger, and gives every response
+a signed receipt that states the policy applied, what was masked, the route taken, the model that
+answered and the hash of exactly what was sent to it.
+
+Anyone holding the gateway's public key can verify this offline, without access to the operator's
+systems. Agents can add signed statements of the controls they applied, so the evidence covers the
+agent's side as well as the gateway's.
+
+The evidence covers requests that pass through the gateway. That nothing went around it is a
+matter of network controls; a sandbox voucher (spec 05) records the network limits enforced on
+the container an agent runs in.
 
 ## How it works
 
