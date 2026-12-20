@@ -2,15 +2,15 @@ cff-version: 1.2.0
 message: "If you use or build on this work, please cite it as below."
 type: software
 title: "Open Agent Attestation (OAA)"
-abstract: "Open specifications, test vectors and an offline verifier for signed, independently verifiable records of what AI agents and governance gateways did."
+abstract: "Open specifications, test vectors and an offline verifier for keeping confidential, sensitive and personal data away from the AI models that must not receive it, and for proving that it was kept away: signed, independently verifiable records of what AI agents and governance gateways did."
 authors:
   - family-names: Keller
     given-names: Kevin
     website: "https://kevinkeller.org"
 repository-code: "https://github.com/KellerKev/OAA"
 license: Apache-2.0
-version: "1.2.0"
-date-released: "2026-12-18"
+version: "1.2.1"
+date-released: "2026-12-20"
 doi: "10.5281/zenodo.25300180"
 identifiers:
   - type: doi

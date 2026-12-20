@@ -250,7 +250,9 @@ Version 1.2, final since 2026-12-18 (1.1: 2026-12-16, 1.0: 2026-12-15), by [Kevi
 change only through a new version (specs/00 §7); optional fields may be added at any time. The
 profiles (06 to 09) are documented as implemented and will be revised.
 
+Release 1.2.1 (2026-12-20) changes only the wording of this README's opening, which now states the problem OAA
+solves, and of the citation metadata; the specifications are those of version 1.2.
+
 To cite OAA, use the concept DOI [10.5281/zenodo.25300180](https://doi.org/10.5281/zenodo.25300180),
-which always resolves to the latest version, or version 1.2.0 itself:
-[10.5281/zenodo.25385558](https://doi.org/10.5281/zenodo.25385558). `CITATION.cff` has both, and the
-DOI of each earlier version.
+which always resolves to the latest version, or the DOI of one release, which `CITATION.cff` lists
+for each.
