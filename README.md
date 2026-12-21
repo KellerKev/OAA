@@ -207,9 +207,10 @@ is written in Rust, and the two agree on a live ledger of more than 100,000 reco
 1.3 adds (specs 16 and 17, and specs/01 §7.4 and §7.5) is implemented by this verifier, the
 reference writer next to it and the reference witness, and by the reference gateway: its checkpoints,
 cosignatures, proofs, receipt envelopes and key commitments verify here, and it is cosigned by the
-reference witness. All of these have the same author; the C2SP formats are checked against the
-known answers of RFC 6962 and c2sp.org/signed-note, and a test against a witness written by others
-is still to come.
+reference witness. All of these have the same author. The C2SP formats are also checked against
+the known answers of RFC 6962 and c2sp.org/signed-note, and against a witness written by others:
+[litewitness](https://github.com/FiloSottile/torchwood) (v0.11.0) cosigns the reference gateway's
+checkpoints and accepts its consistency proofs, and this verifier accepts what it cosigned.
 
 ## Implementations
 
