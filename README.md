@@ -287,6 +287,9 @@ Version 1.3 adds the ledger as a Merkle tree with witnesses in the C2SP formats 
 committed in advance and a procedure for a compromised key (01 §7.4, §7.5), an optional COSE
 envelope (17), and neutral header names (00 §2.1). Nothing in 1.2 changes.
 
+Release 1.3.1 (2026-12-21) adds the logo and a DOI badge kept in the repository, and the README notes the
+test against litewitness; the specifications are those of version 1.3.
+
 To cite OAA, use the concept DOI [10.5281/zenodo.25300180](https://doi.org/10.5281/zenodo.25300180),
 which always resolves to the latest version, or the DOI of one release, which `CITATION.cff` lists
 for each.
