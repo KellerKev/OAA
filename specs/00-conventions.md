@@ -11,17 +11,43 @@ and only when written in capitals.
 
 | Role | What it is |
 |---|---|
-| **Gateway** | Sits between agents and models or tools, applies governance, and writes decision records. Malgra is one gateway. |
+| **Gateway** | Sits between agents and models or tools, applies governance, and writes decision records. |
 | **Agent** (client) | Sends inference requests and tool calls through a gateway. It may attest to what it checked before sending. [Wolfgang](https://github.com/KellerKev/wolfgang) is the reference agent. |
 | **Launcher** | Starts an agent inside a sandbox and vouches for that sandbox (specs/05). |
 | **Guard** | A service that judges requests and signs its verdicts (specs/11): run by the customer next to the customer's own model, or by the operator for the customer, which the control plane tells the gateway (`operated_by`, specs/11 §1) and the gateway's statements and receipts then show (`guard_hosted`, specs/02 §5, specs/03 §1). |
 | **Control plane** | Tells a gateway which governance applies to which caller (specs/10). |
 | **Verifier** | Anyone who checks records, receipts or attestations offline with a public key: an auditor, a customer or a regulator. |
 
-Wire names that start with `Malgra`, `malgra` or `wolfgang` (the `X-Malgra-*` headers, the
-`malgra-tunnel-v3` key-derivation labels, check names such as `wolfgang.triage`, test key seeds) are
-historical: these formats were first implemented in Malgra and Wolfgang. They are part of the
-formats and stay exactly as written; renaming one is a breaking change (§7).
+These specifications name no product in their requirements. Where a text says **the reference
+gateway**, it means Malgra, the gateway these formats were first implemented in; what it says there
+(a setting's name, a limit, a version number) is a note about one implementation, never a
+requirement.
+
+### 2.1 Names on the wire
+
+Until version 1.2 every HTTP header of these specifications began with `X-Malgra-`. From version 1.3
+each has a neutral name that begins with `OAA-`, with the rest unchanged: `X-Malgra-Receipt` is
+`OAA-Receipt`, `x-malgra-request-sig` is `oaa-request-sig`. The specifications use the neutral name
+throughout. The two names carry the same value, and the change is made so that nobody has to
+change at once:
+
+- **Whoever sends** a header (a gateway on a response or to a guard, a client on a request) sends it
+  under the neutral name, and SHOULD send it under the earlier name as well until its counterparts
+  read the neutral one. An operator MAY switch the earlier names off.
+- **Whoever receives** a header MUST accept it under either name. When both are present with
+  different values, the message MUST be refused: one of them was added by someone else. Values
+  are compared byte for byte. A gateway that records the refusal of a request records it as
+  `request_rejected` with reason `header_conflict` (specs/01 §4), and limits how many such records
+  it writes, as it does for refused credentials: anyone can send such a request.
+- Inside the encrypted channel (specs/06 §4), the inner header names follow the same rule.
+
+No signature covers a header's name, so nothing that was signed changes.
+
+Some strings inside signed or derived values still contain `malgra` or `wolfgang`: the
+key-derivation labels `malgra-tunnel-v3`, `malgra-tunnel-v3-cipher` and `malgra-tunnel-v3-mac`
+(specs/08), check names such as `wolfgang.triage` (specs/04) and the seeds of test keys. They are
+opaque labels; changing one would change keys or signed bodies, which is a breaking change (§7),
+so they stay exactly as written.
 
 ## 3. Canonical JSON
 
@@ -92,16 +118,36 @@ the amount.
 
 ## 7. Versioning
 
-These specifications are version 1.2, final since 2026-12-18. Version 1.2 adds, all optionally: the
+These specifications are version 1.3. Versions 1.0 to 1.2 called themselves final; from 1.3 on a
+version is **stable**: nothing in it changes incompatibly, a later version only adds, and the
+formats stay open to revision by a standards body before anything is called final (§7.1).
+
+Version 1.3 (2026-12-21) adds, all optionally:
+
+- the ledger as a Merkle tree, with checkpoints, cosignatures and a witness protocol in the C2SP
+  formats, and inclusion and consistency proofs (specs/16); `tree_peaks` on a `ledger_pruned` record
+  (specs/12 §4);
+- a key committed in advance: the record `key_committed`, the fields `possession` and
+  `next_pubkey_sha256` on a `key_rotated` record, and a rotation that reports a compromise
+  (`compromised`, `vouched_through_seq`; specs/01 §7.4 and §7.5);
+- a COSE envelope for receipts and decision records (specs/17);
+- neutral header names (§2.1).
+
+Everything in 1.2 is unchanged, and a 1.2 verifier reads 1.3 evidence as 1.2: it ignores the new
+fields, verifies a `key_committed` record as any other record, and does not know the new documents.
+What it cannot do is enforce a commitment (specs/01 §7.4): only a 1.3 verifier refuses a rotation
+that breaks one.
+
+Version 1.2 (2026-12-18) added, all optionally: the
 receipt fields `caller_id`, `caller_key`, `policy_hash`, `detectors` and `sent_sha256` (specs/03 §1); the
 posture's `build` (specs/02 §1); the policy option `require_attested_requests` and its refusal
 `attestation_required`; the records `core_started` and `core_stopped` (specs/01 §4); and specs/15, a
 signer apart from the gateway. Everything in 1.1 is unchanged, and a 1.1 verifier reads 1.2 evidence
 as 1.1.
 
-Version 1.1 (final since 2026-12-16) added specs/14: the receipt's `records` field and the witness
-documents (checkpoint and cosignature, told apart by `kind`). Everything in 1.0 (final since
-2026-12-15) is unchanged, and a 1.0 verifier reads 1.1 evidence as 1.0.
+Version 1.1 (2026-12-16) added specs/14: the receipt's `records` field and the witness
+documents (checkpoint and cosignature, told apart by `kind`). Everything in 1.0
+(2026-12-15) is unchanged, and a 1.0 verifier reads 1.1 evidence as 1.0.
 
 Formats that travel as tokens carry their own marker: `v1.`
 for receipts, `sbx1.` for vouchers together with `"v": 1` in the voucher body, and
@@ -113,3 +159,15 @@ existing verifier would misread will introduce a version field, whose absence me
 
 New optional fields MAY appear in any signed body. Verifiers MUST ignore fields they do not know,
 and MUST still include them when hashing or verifying, because the signature covers them.
+
+### 7.1 What "stable" means
+
+- A stable version is safe to implement: evidence made under it stays verifiable by every later
+  1.x verifier, and its vectors never change.
+- It is not a claim that the design is finished. These formats have one
+  author, who also wrote the implementations that exist; review by others has only begun. Where a standards body takes up
+  a format, the version that results may differ, and will carry its own marker.
+- Formats that already exist in an open standard are used as they are and not redefined here: RFC
+  8785 (canonical JSON), RFC 8032 (Ed25519), RFC 6962 and RFC 9162 (the Merkle tree), the C2SP
+  specifications signed-note, tlog-checkpoint, tlog-cosignature and tlog-witness (checkpoints and
+  witnesses), RFC 9052 (COSE) and RFC 9943 (the shape of a SCITT Signed Statement).

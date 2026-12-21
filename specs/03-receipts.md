@@ -1,6 +1,6 @@
 # 03 — Governance receipts and response headers
 
-Every governed inference response carries an **`X-Malgra-Receipt`**: a compact, signed statement of how
+Every governed inference response carries an **`OAA-Receipt`**: a compact, signed statement of how
 that one request was handled. The client can keep it and anyone can verify it later. The receipt never
 contains request or response content.
 
@@ -42,7 +42,8 @@ issued; a holder who pinned an earlier key follows the rotation records to it.
 they do not apply.
 
 OAA 1.1 adds `records`, the number of this request's records up to `ledger_seq`
-(specs/14 §1). A 1.0 verifier ignores it, as it ignores any field it does not know (specs/00 §7).
+(specs/14 §1). OAA 1.3 adds nothing to the body; with the ledger's tree (specs/16 §5) the head a
+receipt pins can be checked against a witnessed checkpoint without the ledger. A 1.0 verifier ignores it, as it ignores any field it does not know (specs/00 §7).
 
 OAA 1.2 adds what the gateway observed while it forwarded the request to a model. With the signer
 apart from the gateway (specs/15), these are the signer's own observations, never the front's report.
@@ -84,25 +85,29 @@ facts.
 
 | Header | Value |
 |---|---|
-| `X-Malgra-Route` | `local`, `guard`, `guard_hosted` or `frontier` |
-| `X-Malgra-PII` | `<action>; redactions=<n>; kinds=<K1>,<K2>`. When kinds were handled differently, `<action>` is `mixed` and `; actions=<K>=<a>,…` follows. `not_scanned` when nothing could read the body (§1). Absent when the body was scanned and nothing was found. |
-| `X-Malgra-Sandbox` | `<profile>@<hash12>` or `none` |
-| `X-Malgra-Profile` | the governance profile, when one applied |
-| `X-Malgra-Tenant` | the tenant, when one is attached |
-| `X-Malgra-Guard` | when the customer's own guard took part (specs/11): `checked; guard=<id>; private=<0\|1>`, or `private-answer; guard=<id>; model=<m>` |
-| `X-Malgra-Withheld` | when parts of the request were withheld as instructions found in untrusted content (specs/10 §7): `parts=<n>; rules=<rule>,…` |
-| `X-Malgra-Blocked` | on a refusal answered in the request's own dialect (specs/10 §7): the reason code the receipt's `rule` names. A refusal carries no `X-Malgra-Route` |
-| `X-Malgra-Receipt` | §1 |
+| `OAA-Route` | `local`, `guard`, `guard_hosted` or `frontier` |
+| `OAA-PII` | `<action>; redactions=<n>; kinds=<K1>,<K2>`. When kinds were handled differently, `<action>` is `mixed` and `; actions=<K>=<a>,…` follows. `not_scanned` when nothing could read the body (§1). Absent when the body was scanned and nothing was found. |
+| `OAA-Sandbox` | `<profile>@<hash12>` or `none` |
+| `OAA-Profile` | the governance profile, when one applied |
+| `OAA-Tenant` | the tenant, when one is attached |
+| `OAA-Guard` | when the customer's own guard took part (specs/11): `checked; guard=<id>; private=<0\|1>`, or `private-answer; guard=<id>; model=<m>` |
+| `OAA-Withheld` | when parts of the request were withheld as instructions found in untrusted content (specs/10 §7): `parts=<n>; rules=<rule>,…` |
+| `OAA-Blocked` | on a refusal answered in the request's own dialect (specs/10 §7): the reason code the receipt's `rule` names. A refusal carries no `OAA-Route` |
+| `OAA-Receipt` | §1 |
+| `OAA-Receipt-COSE` | OAA 1.3, only when the client asked for it with `OAA-Accept-Receipt: cose`: the same receipt in a COSE envelope (specs/17 §4) |
+
+Until version 1.2 these headers began with `X-Malgra-` (`X-Malgra-Receipt`); a gateway sends both
+names while its clients move, and a client reads either (specs/00 §2.1).
 
 A client MAY send two request headers that change how it is answered, never what is checked:
 
 | Header | Effect |
 |---|---|
-| `X-Malgra-Refusal: error` | a refusal answered as an answer comes as HTTP 403 `{"error": {"type": "policy_blocked", "code": <rule>, "message": …}}` instead, with the same headers and receipt (specs/10 §7) |
-| `X-Malgra-Own-Model` | the turn is answered by the account's own model only, or refused with `own_model_unavailable` (specs/11 §3). Its value is not read: present means asked |
+| `OAA-Refusal: error` | a refusal answered as an answer comes as HTTP 403 `{"error": {"type": "policy_blocked", "code": <rule>, "message": …}}` instead, with the same headers and receipt (specs/10 §7) |
+| `OAA-Own-Model` | the turn is answered by the account's own model only, or refused with `own_model_unavailable` (specs/11 §3). Its value is not read: present means asked |
 
 These headers are unsigned. A client MUST NOT let one excuse what the receipt says (an
-`X-Malgra-Guard` header does not make a `frontier` receipt private); it MAY use them to show more
+`OAA-Guard` header does not make a `frontier` receipt private); it MAY use them to show more
 detail once the receipt agrees.
 
 ## 4. Auditing a ledger against receipts

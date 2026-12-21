@@ -1,4 +1,4 @@
-# 04 — Request attestation (`X-Malgra-Attestation`)
+# 04 — Request attestation (`OAA-Attestation`)
 
 A receipt (specs/03) proves what the gateway did. A **request attestation** proves what the **agent**
 did before sending: which checks ran on its side, where each part of the context came from, and
@@ -94,7 +94,7 @@ sandbox proof covers `mcp[]` (specs/05 §3).
 
 | Transport | Kind | Where the token goes |
 |---|---|---|
-| HTTP `/v1/messages`, `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings` | inference | header `X-Malgra-Attestation` |
+| HTTP `/v1/messages`, `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings` | inference | header `OAA-Attestation` |
 | Encrypted channel (specs/06) | inference | the same header, outside the sealed body; the hash binds the **decrypted** body |
 | Tunnel (specs/09) | inference | `attestation` field of the sealed `inference_request` frame |
 | MCP `POST /mcp`, `tools/call` | tool call | `params._attestation`, in every MCP protocol version the gateway serves |
@@ -190,7 +190,7 @@ profile says.
 
 `vectors/request-attestation.json`: a body with non-ASCII text, an escaped quote and floats; its
 canonical form; its `prompt_sha256`; the claims; an RS256 token; and the test-only key pair. Wolfgang
-(Python) and Malgra (Rust) verify against these exact bytes. Its body, canonical form, hash,
+(Python) and the reference gateway (Rust) verify against these exact bytes. Its body, canonical form, hash,
 claims and key pair are fixed: `make_vectors.py` writes the file again from the same fixed inputs,
 and a change to any of them is a breaking change (specs/00 §7).
 
@@ -208,7 +208,7 @@ A client MAY score each turn for prompt injection before sending it, with a mode
 check says what it judges with `labels.flag = "injection"`; with verdict `flag` it is a **client
 flag**. A check with verdict `flag` and no such label is not a client flag: a triage check, for
 one, flags a private turn, which is not an attack. A gateway MAY also recognise a check by a name it
-documents (Malgra: `wolfgang.prompt_guard`, for clients older than the label). Wolfgang signs its
+documents (the reference gateway: `wolfgang.prompt_guard`, for clients older than the label). Wolfgang signs its
 prompt guard under that name, with the label, the model's identity
 (`prompt-guard-1/<name>@<weights hash prefix>`) in `version` and its score in `score`; it sends the
 score also when it does not flag, so that a gateway can draw its own line with the §4 score

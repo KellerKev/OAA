@@ -53,13 +53,13 @@ rejects the payload.
 
 ```
 POST <url>/v1/guard/evaluate
-x-malgra-tenant: <tenant>
+oaa-tenant: <tenant>
 {"request": <the request body>}
 
 200 {"attestation": "<RS256 JWT>", "pii": [ {"kind": "EMAIL", "value": "…"} ]}
 ```
 
-`x-malgra-tenant` lets one hosted guard serve several accounts, each with its own model and
+`oaa-tenant` lets one hosted guard serve several accounts, each with its own model and
 credentials. A guard SHOULD refuse a tenant it has no entry for.
 
 The token's claims follow specs/04 §1, with:
@@ -88,7 +88,7 @@ short time (60 seconds), and MUST still record each request.
 
 With `answer_private`, a request judged private is sent to the guard's `/v1/chat/completions` or
 `/v1/messages` (text turns only: a guard that cannot translate a turn's tools, tool results or images
-MUST refuse it rather than drop them), with `x-malgra-tenant`. The response MUST carry an **`X-Guard-Attestation`** token whose
+MUST refuse it rather than drop them), with `oaa-tenant`. The response MUST carry an **`X-Guard-Attestation`** token whose
 `prompt_sha256` binds the body that was sent and whose `output_sha256` binds the response received
 (`canonical_sha256` of the response JSON).
 
@@ -105,7 +105,7 @@ MUST refuse it rather than drop them), with `x-malgra-tenant`. The response MUST
   dialect has no private-answer path.
 
 A caller MAY ask for a turn to be answered by its account's own model whatever the turn's privacy, by
-sending the request header `X-Malgra-Own-Model` (its value is not read: present means asked, so a
+sending the request header `OAA-Own-Model` (its value is not read: present means asked, so a
 misspelt value cannot send the turn elsewhere). The gateway's policy and guard checks run as on any
 turn; the turn is then answered as a private answer above, by the tenant's guard (route `guard`, or
 `guard_hosted` for a guard the operator runs). When the tenant has no guard that answers, or the turn
@@ -143,7 +143,7 @@ elsewhere (§3).
 | `private_answer_verified` | a private answer verified (§3) |
 
 They carry the guard id, the verdict, `private`, and the PII kinds and counts, never a value. The
-response carries `X-Malgra-Guard` (specs/03 §3).
+response carries `OAA-Guard` (specs/03 §3).
 
 ## 6. Client flags
 
@@ -159,17 +159,17 @@ on its own, so the two checks stay independent.
 
   | Header | Value |
   |---|---|
-  | `x-malgra-request-ts` | the time, unix seconds |
-  | `x-malgra-request-nonce` | a fresh random value, hex |
-  | `x-malgra-request-key` | the instance public key, hex |
-  | `x-malgra-request-sig` | ed25519, with the instance key, over `oaa-guard-request-v1 LF path LF tenant LF ts LF nonce LF sha256-hex(body bytes)` |
+  | `oaa-request-ts` | the time, unix seconds |
+  | `oaa-request-nonce` | a fresh random value, hex |
+  | `oaa-request-key` | the instance public key, hex |
+  | `oaa-request-sig` | ed25519, with the instance key, over `oaa-guard-request-v1 LF path LF tenant LF ts LF nonce LF sha256-hex(body bytes)` |
 
-  `tenant` is the `x-malgra-tenant` value and `body bytes` are the exact bytes sent. A guard that
+  `tenant` is the `oaa-tenant` value and `body bytes` are the exact bytes sent. A guard that
   pins the gateway's instance key (several during a rotation, specs/01 §7) MUST refuse a request
   that is unsigned, signed with another key, more than 300 seconds from its own clock, or carries a
   nonce it has seen within that window, with **401**. It keeps each nonce until its signature could no
   longer be accepted: the signed `ts` plus 300 seconds. A guard that keeps its nonce record in memory
-MUST also refuse a request signed before it started. It can then trust `x-malgra-tenant`. A health
+MUST also refuse a request signed before it started. It can then trust `oaa-tenant`. A health
 check MAY be answered unsigned; it carries no verdict and no answer. When it is signed (so the
 operator's link test can prove the guard holds its key), its token is typed
 `oaa-guard-health+jwt`, binds the probe it answers (`prompt_sha256`) and carries no `checks` and no

@@ -204,9 +204,9 @@ Rules:
   specs/03 §5, never `caller_unknown`), so that a revocation cannot be outrun by cutting the gateway
   off from its control plane. A refused payload counts as no payload.
   The limit is part of the gateway's configuration (and so of `config_hash`), and SHOULD be long
-  enough for a control plane to recover from a payload it got wrong (Malgra: `max_stale_secs`).
+  enough for a control plane to recover from a payload it got wrong (the reference gateway: `max_stale_secs`).
 - A control plane SHOULD check a changed payload against the gateway's own rules before serving it
-  (Malgra: `malgra --check-payload <file>`), and leave out a definition, tool server set, guard or
+  (the reference gateway: `malgra --check-payload <file>`), and leave out a definition, tool server set, guard or
   launcher set the gateway would refuse, so that one tenant's mistake does not refuse the whole map.
 - A payload that breaks any rule in this document is rejected **as a whole**: the last good map stays
   in force, and the gateway writes a `profiles_update_rejected` record whose reason never echoes
@@ -258,7 +258,7 @@ made as an assistant tool call, and the output of any tool as a tool message, wh
 content (§7). An embeddings `input` is masked for PII; it is not a conversation, and rules do not
 apply to it.
 
-A governed response carries `X-Malgra-Profile` and, when known, `X-Malgra-Tenant`, and the
+A governed response carries `OAA-Profile` and, when known, `OAA-Tenant`, and the
 receipt carries the same values (specs/03).
 
 ## 7. Policy semantics
@@ -275,10 +275,10 @@ receipt carries the same values (specs/03).
   `redact` or `block` rule a streamed answer is held back until it is complete, so that no
   unchecked part reaches the caller, and so is the response itself: its status, headers and receipt
   are made only once the held answer was checked. A blocked streamed answer is therefore refused
-  like any other (below), with `X-Malgra-Blocked` and a receipt that says `policy: block`, and the
+  like any other (below), with `OAA-Blocked` and a receipt that says `policy: block`, and the
   records the check writes come before the receipt's `ledger_seq` (specs/03 §1). A stream that fails
   upstream delivers nothing of what was held and is answered as an upstream error, without an
-  answer's headers or receipt; an answer past the gateway's hold limit is refused (Malgra: 8 MiB,
+  answer's headers or receipt; an answer past the gateway's hold limit is refused (the reference gateway: 8 MiB,
   rule `account.answer_too_long`). Under `warn` rules only, a streamed answer is not held: it is
   checked when it ends, after its response has gone, and its `policy_flagged` record carries
   `late=1`. Records and refusals name an account rule as `account.<name>`.
@@ -294,7 +294,7 @@ receipt carries the same values (specs/03).
   whole conversation with every turn, so a refusal would refuse every later turn of it too. A
   withheld part that arrived with this turn (after the last item the model produced) is written as
   `policy_block` with result `withheld`; one in the resent history was written when it arrived and
-  is not written again. The response carries `X-Malgra-Withheld` (`parts=<n>; rules=<rule,...>`)
+  is not written again. The response carries `OAA-Withheld` (`parts=<n>; rules=<rule,...>`)
   and its receipt has `policy: allow`. Content the gateway finds but cannot rewrite is refused as a
   block (below).
 - **PII** `action` is the default for every detected kind, and `kind_actions` overrides it per kind. A
@@ -308,9 +308,9 @@ receipt carries the same values (specs/03).
 - A block is returned as an answer in the request's own dialect that names the rule (an assistant
   message; on the Responses API a completed response whose output text names it), so every client
   renders it rather than retrying. It writes `policy_block` (specs/01 §4), and its receipt has
-  `policy: block` (specs/03 §5). The response carries `X-Malgra-Blocked: <rule>` (specs/03 §3), so a
+  `policy: block` (specs/03 §5). The response carries `OAA-Blocked: <rule>` (specs/03 §3), so a
   client can tell a refusal from an answer without reading it. A caller that sends
-  `X-Malgra-Refusal: error` gets such a refusal as HTTP 403 with the body
+  `OAA-Refusal: error` gets such a refusal as HTTP 403 with the body
   `{"error": {"type": "policy_blocked", "code": "<rule>", "message": "…"}}` instead, with the same
   headers and receipt.
 

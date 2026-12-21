@@ -61,3 +61,36 @@ def test_countersign_refuse_publish_and_verify(client, tmp_path):
     assert ok.ok and ok.checked == 2
     bad = mv.audit_witnessed((LEDGER / "rewritten.jsonl").read_text().splitlines(), cos, INFO["instance_pubkey"], trusted)
     assert not bad.ok
+
+
+def test_tree_checkpoints(tmp_path):
+    """specs/16: the C2SP witness protocol over the same service."""
+    import base64
+    import hashlib
+    sys.path.insert(0, str(ROOT / "verifier"))
+    import retention_writer as rd
+    key = tmp_path / "witness.key"
+    key.write_text(Ed25519PrivateKey.generate().private_bytes_raw().hex())
+    logs = tmp_path / "logs.json"
+    logs.write_text("{}")
+    trees = tmp_path / "tree-logs.txt"
+    trees.write_text(mv.vkey(LOG, INFO["instance_pubkey"]) + "\n")
+    client = TestClient(witness_app.build("w-test.example/w1", str(key), str(tmp_path / "state.json"), str(logs),
+                                          str(trees)))
+    w = rd.Writer(GATEWAY, tree=True)
+    for i in range(9):
+        w.append(1767225600 + i, "inference_allowed", tenant="A", result="ok", decision="allow")
+
+    def body(old, size):
+        proof = "".join(base64.b64encode(bytes.fromhex(h)).decode() + "\n"
+                        for h in w.consistency(LOG, old, size)["proof"])
+        return (f"old {old}\n{proof}\n" + w.checkpoint(LOG, size)).encode()
+    me = client.get("/.well-known/oaa-witness.json").json()
+    r = client.post("/add-checkpoint", content=body(0, 4))
+    assert r.status_code == 200 and r.text.startswith("— w-test.example/w1 ")
+    r = client.post("/add-checkpoint", content=body(0, 9))
+    assert (r.status_code, r.text, r.headers["content-type"]) == (409, "4\n", "text/x.tlog.size")
+    assert client.post("/add-checkpoint", content=body(4, 9)).status_code == 200
+    note = client.get(f"/{hashlib.sha256(LOG.encode()).hexdigest()}/checkpoint").text
+    rep = mv.audit_tree(w.lines(), [note], INFO["instance_pubkey"], mv.trusted_witnesses([me["tree"]["vkey"]]), need=1)
+    assert rep.ok and rep.latest[0] == 9

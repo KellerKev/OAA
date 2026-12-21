@@ -21,7 +21,8 @@ reports.
 | Instance key (specs/01 §1) | holds it | holds the public key only |
 | Model provider credentials | holds them | none |
 | Ledger (specs/01) | writes it | asks the signer to write its records (§3) |
-| Witness checkpoints (specs/14) | signs and sends them | serves what the signer gives it |
+| Witness checkpoints (specs/14, specs/16) | computes the tree from its own ledger, signs the checkpoints and sends them | serves what the signer gives it |
+| COSE envelopes (specs/17) | makes them, of its own receipts and records | passes them on |
 | Personal-data masking and restore | performs it | states the masking the policy asks for |
 | Policy (specs/10) | hashes it into the receipt; enforces `require_attested_requests` (§5) | chooses it for the caller |
 | Callers | checks attestations itself (§4) | authenticates them |
@@ -41,13 +42,15 @@ records. The signer MUST refuse, from the front:
 2. such a document with any of the fields that make a body a receipt, a decision record or a witness
    document: `request_sha256`, `ledger_seq`, `ledger_hash`, `req`, `route`, `records`, `rule`, `seq`,
    `prev`, `prev_ts`, `hash`, `sig`, `action`, `tseq`, `tprev`, `checkpoint`, `cosignature`, `witness`,
-   `log`, or a `kind` on anything but a statement, and on a statement a `kind` of `checkpoint` or
-   `cosignature`;
+   `log`, `old_pubkey`, `new_pubkey`, `next_pubkey_sha256`, or a `kind` on anything but a statement,
+   and on a statement a `kind` of `checkpoint`, `cosignature` or `key_possession`;
 3. a message to sign that does not start with one of the prefixes the signer lists for the protocols
    it signs for (a customer guard request, specs/11; an encrypted channel handshake, specs/06; an
    SMCP 4.0 handshake, whose signed messages start with `smcp-4 server` or `smcp-4 client` and a
    line feed, when the front speaks SMCP 4.0 with the instance key). A 64-hex string is never one of
-   them.
+   them, and neither is anything a tree checkpoint (specs/16 §2) or a COSE signature (specs/17 §2)
+   is made over: a text whose first line is a log name, or bytes that begin a COSE `Sig_structure`.
+   The signer makes checkpoints and envelopes itself, from the ledger it wrote, and for no one else.
 
 The signer sets a posture attestation's `build` itself (specs/02 §1). A `build` the front sent is kept
 as `front_build`, which says what the front states about its own build.
@@ -59,7 +62,7 @@ from the front a record whose `action` is one only the signer writes:
 
 | Action | Why |
 |---|---|
-| `key_rotated` | teaches verifiers a new key (specs/01 §7) |
+| `key_rotated`, `key_committed` | teach verifiers a new key, or bind the next one (specs/01 §7, §7.4) |
 | `ledger_pruned`, `tenant_pruned` | explain a deletion (specs/12) |
 | `ledger_restored`, `ledger_recovered` | explain a gap (specs/01 §3) |
 | `witness_refused` | a witness's answer (specs/14) |

@@ -36,7 +36,7 @@ matches replies to requests on the shared connection.
 
 - `headers` is a small allowlist (for example `anthropic-version`). The proxy MUST NOT forward the
   agent's placeholder `Authorization` header.
-- `attestation` (specs/04 §2) is passed on to the gateway's inference path as `X-Malgra-Attestation`.
+- `attestation` (specs/04 §2) is passed on to the gateway's inference path as `OAA-Attestation`.
 
 ## 3. Behaviour
 

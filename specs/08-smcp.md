@@ -9,7 +9,7 @@ flow. This profile has two versions, chosen per connection in the handshake:
   the parties are not one trust domain, such as an agent and a gateway someone else runs, or a
   gateway and the tool servers behind it. The full protocol, including the
 agent-to-agent federation layer, is specified in the public SMCP repository
-(<https://github.com/KellerKev/smcp>). This document specifies the **core profile** that a Malgra
+(<https://github.com/KellerKev/smcp>). This document specifies the **core profile** that an OAA
 gateway speaks. Where the two overlap, the SMCP specification is authoritative and the vector in §7
 is the contract between them, with one exception: this profile's replay window (§5, 60 seconds) is
 narrower than SMCP's default.
@@ -114,11 +114,11 @@ payload={"x":1}` (`661c3041…`).
 
 ## 8. Federation and delegation chains
 
-A gateway MAY also accept **federated forwards** from other SMCP nodes, as Malgra does from version
-1.23. Forwarding proofs and **delegation chains** (one signed, hash-chained link per hop, each of
+A gateway MAY also accept **federated forwards** from other SMCP nodes, as the reference gateway does from its
+version 1.23. Forwarding proofs and **delegation chains** (one signed, hash-chained link per hop, each of
 which can only narrow permissions, tools, hop budget and lifetime) are specified in section 6 of the agent-to-agent specification (`docs/SMCP_A2A_SPEC.md`) of the
 SMCP specification, not here. The contract is SMCP's `tests/federation_conformance_vectors.json`,
-which Malgra's own tests reproduce. A Malgra-specific setting, `require_delegation_chain`, refuses
+which the reference gateway's own tests reproduce. A setting of its own, `require_delegation_chain`, refuses
 forwards that carry no chain.
 
 Note that federation proofs and delegation links are signed over canonical JSON **with non-ASCII
@@ -127,8 +127,8 @@ specs/00 §3, which covers everything else in these specifications.
 
 The rest of SMCP's federation is SMCP's as well: the federation secret, kept apart from any other
 secret, and the per-node proof keys (section 5 of the agent-to-agent specification), and signed
-results with polling and acknowledgement (its section 9). A gateway that implements them (Malgra
-does) signs these with federation keys, never with its instance key, and writes no decision record
+results with polling and acknowledgement (its section 9). A gateway that implements them (the reference
+gateway does) signs these with federation keys, never with its instance key, and writes no decision record
 for a federated forward or result. They are therefore not gateway evidence in the sense of these
 specifications: a verifier checks them against SMCP's specification and vectors.
 

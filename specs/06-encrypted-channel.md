@@ -64,17 +64,17 @@ POST /secure/handshake/finish   {"session_id": "…", "cipher": "<base64>"}
 
 ```
 POST /v1/messages   (or /v1/chat/completions, /v1/responses, /v1/embeddings)
-X-Malgra-Session: <session_id>
+OAA-Session: <session_id>
 Content-Type: application/octet-stream
 Authorization: Bearer <agent token>      (specs/07, when the gateway requires one)
-X-Malgra-Attestation: <token>            (specs/04, optional; binds the decrypted body)
+OAA-Attestation: <token>            (specs/04, optional; binds the decrypted body)
 
 body = nonce(12 random bytes) ‖ AES-256-GCM(key, nonce, plaintext JSON)   — no associated data
 ```
 
 ## 3. Responses
 
-The `X-Malgra-Encrypted` response header says how the body is framed:
+The `OAA-Encrypted` response header says how the body is framed:
 
 - `unary`: the whole body is `nonce(12) ‖ ciphertext`.
 - `stream`: a sequence of frames, each `length (4 bytes, big-endian u32) ‖ nonce(12) ‖ ciphertext`,
@@ -155,7 +155,7 @@ AES-256-GCM as in §2 and §3, with the same framing, and with **associated data
   once its message opened with the session key, so whoever knows a session id but not its key
   cannot use up the session's nonces.
 
-A version 2 response carries `X-Malgra-Channel: 2`.
+A version 2 response carries `OAA-Channel: 2`.
 
 ### 5.3 What version 2 adds
 
@@ -212,12 +212,12 @@ Framing, keys and associated data are those of §5.2 with the label `oaa-channel
 of a request is an **envelope**, canonical or not:
 
 ```json
-{"headers": {"authorization": "Bearer …", "x-malgra-attestation": "<JWT>"}, "body_b64": "<base64 of the request body>"}
+{"headers": {"authorization": "Bearer …", "oaa-attestation": "<JWT>"}, "body_b64": "<base64 of the request body>"}
 ```
 
 - `headers` carries the request headers that hold credentials or decide routing: `authorization`,
-  `x-api-key`, `x-malgra-attestation`, `x-malgra-route` (names in lowercase). Other names MUST be
-  ignored. `x-malgra-route` is the client's routing preference, `local` or `frontier` (the values of
+  `x-api-key`, `oaa-attestation`, `oaa-route` (names in lowercase). Other names MUST be
+  ignored. `oaa-route` is the client's routing preference, `local` or `frontier` (the values of
   specs/03 §3). A gateway MAY honour it, MUST NOT let it send a turn that is to be kept private
   (specs/02 §5) to a frontier model, and ignores it under a strict profile.
 - On a version 3 session the gateway MUST ignore those headers when they arrive in the clear, and
@@ -225,9 +225,9 @@ of a request is an **envelope**, canonical or not:
 - The attestation's `prompt_sha256` binds `body_b64` decoded, as it binds the body in specs/04.
 - Every response **body** on the session is sealed, refusals included (an authentication failure is
   a sealed 401), so a refusal's text is readable only by the agent. A response carries
-  `X-Malgra-Channel: 3`.
+  `OAA-Channel: 3`.
 - Response **headers** travel in the clear: the receipt (specs/03, signed and meant to be shown),
-  `X-Malgra-Route`, `-Profile`, `-Tenant`, `-Sandbox`, `-PII` (kinds and counts, never values),
+  `OAA-Route`, `-Profile`, `-Tenant`, `-Sandbox`, `-PII` (kinds and counts, never values),
   `-Guard` (the guard's id and model) and `-Withheld` (a count and rule names; specs/03 §3).
   A TLS-terminating proxy can read them; an agent that must hide which kinds of personal data a
   turn held SHOULD NOT send it through such a proxy.

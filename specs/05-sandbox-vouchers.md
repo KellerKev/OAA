@@ -147,7 +147,7 @@ pattern inside a label. A voucher's entry that is itself a wildcard (`*.pkg.exam
 only by an equal allowlist entry or by a wildcard for a parent of it (`*.example.org`), never by a
 host name. An empty allowlist imposes no restriction.
 
-The verified posture appears in the `X-Malgra-Sandbox` header and in the receipt's `sandbox` field
+The verified posture appears in the `OAA-Sandbox` header and in the receipt's `sandbox` field
 (specs/03) as `<profile>@<first 12 hex of config_hash>`.
 
 ## 6. Vectors

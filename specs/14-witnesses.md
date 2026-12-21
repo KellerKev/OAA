@@ -1,6 +1,11 @@
 # 14 — Witnesses and complete records
 
 > Added in OAA 1.1. A 1.0 verifier ignores `records` (specs/00 §7); the checkpoint and cosignature are new documents.
+>
+> OAA 1.3 adds a second kind of witness in specs/16, which checks what the one below cannot (§3.1,
+> last paragraph): that each checkpoint extends the one before. This document calls its own kind a
+> **position witness**. Both stay valid; a new deployment SHOULD use the tree witnesses of specs/16,
+> alone or with these.
 
 A signed ledger proves that its records are unaltered (specs/01 §5.4). It cannot prove that a record
 was written at all, and a receipt (specs/03 §4) protects only the party that holds it. This document
@@ -136,7 +141,9 @@ with the two public keys alone.
 
 A witness does not check that the new head extends the old one; it cannot without the records. The
 verifier does (§5): one ledger has to agree with every countersigned checkpoint, and a ledger forked
-between two of them cannot.
+between two of them cannot. Until someone verifies a ledger against both, a position witness can
+have countersigned two histories at two different positions without knowing. The tree witness of
+specs/16 cannot: it countersigns a checkpoint only with a proof that it extends the last one.
 
 ## 4. Running witnesses
 
@@ -187,7 +194,9 @@ The reference verifier makes these checks with
 With §1, a receipt holder knows that the ledger holds exactly as many records of its request as the
 gateway said, or has the gateway's signature saying it recorded nothing. With witnesses, a ledger
 cannot be rewritten or cut short before the latest countersigned checkpoint, or shown differently to
-different readers, without the contradiction being provable by anyone who holds a cosignature.
+different readers, without the contradiction being provable by anyone who holds a cosignature and
+the ledger. With the tree witnesses of specs/16 the witness itself refuses the second history, and a
+receipt's head can be checked against a witnessed checkpoint without the ledger.
 
 It does not prove that a request whose caller kept no receipt was recorded. An agent that needs that
 SHOULD refuse a response without a receipt, and keep its receipts.

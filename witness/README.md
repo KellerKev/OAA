@@ -1,6 +1,6 @@
 # Become an OAA witness
 
-> Part of OAA 1.1 ([specs/14](../specs/14-witnesses.md)).
+> Part of OAA 1.1 ([specs/14](../specs/14-witnesses.md)) and OAA 1.3 ([specs/16](../specs/16-merkle-tree.md)).
 
 An AI gateway signs every decision it makes in a ledger. A signature proves a record was not changed,
 but only someone outside the operator can prove the ledger was not **rewritten as a whole**, or shown
@@ -16,6 +16,7 @@ You never see a single record: a checkpoint is a position and a hash.
 - [What you never see](#what-you-never-see)
 - [Who makes a good witness](#who-makes-a-good-witness)
 - [How it works](#how-it-works)
+- [Tree checkpoints: the stronger promise](#tree-checkpoints-the-stronger-promise)
 - [Become a witness in six steps](#become-a-witness-in-six-steps)
 - [The API you serve](#the-api-you-serve)
 - [Running it well](#running-it-well)
@@ -27,7 +28,7 @@ You never see a single record: a checkpoint is a position and a hash.
 | Promise | Why it matters |
 |---|---|
 | **You never go back.** You refuse a checkpoint older than the newest one you countersigned for that log. | This is what stops a gateway from quietly rewriting its past. |
-| **You never sign two histories.** You refuse a second, different hash for a position you already countersigned, and you keep and publish both checkpoints. | Two signed hashes for one position prove the gateway showed two different ledgers. |
+| **You never sign two histories.** For a tree checkpoint (OAA 1.3) you countersign only what provably extends the tree you countersigned before. For a position checkpoint (OAA 1.1) you refuse a second, different hash for the position you countersigned last, and you keep and publish both. | A witness that checks extension cannot be shown one history today and another tomorrow. Two signed hashes for one position prove the gateway showed two different ledgers. |
 | **You are independent of the operator.** The gateway's operator does not run, host, administer or pay for your witness beyond an arm's-length fee. | A witness the operator controls proves nothing. |
 | **Your clock is honest.** Your server's time is synchronised (NTP), and you refuse checkpoints more than 300 seconds off. | Your timestamp is the independent proof of *when* a ledger stood where it did. |
 | **Your state survives.** You write each new head to durable storage before you answer, and keep backups. | A witness that forgets what it signed can be led back in time. |
@@ -73,6 +74,61 @@ sequenceDiagram
 The gateway serves the cosignatures it collected at `GET /v1/checkpoint`. You publish the latest one you
 made for each log, and every conflict you refused. An auditor runs the open verifier against the ledger
 and the cosignatures; a ledger that was rewritten, cut short or forked after you saw it fails.
+
+## Tree checkpoints: the stronger promise
+
+A position checkpoint (above) holds one position and its hash. You can refuse to go back, but you
+cannot tell whether the next position you are shown continues the history you saw: that would need
+the records. A **tree checkpoint** (OAA 1.3, [specs/16](../specs/16-merkle-tree.md)) holds the root
+of a Merkle tree over the ledger, and the gateway must send, with each new one, a short proof that
+it extends the tree you countersigned last. You check that proof and never see a record.
+
+| | Position checkpoint (specs/14) | Tree checkpoint (specs/16) |
+|---|---|---|
+| You refuse | an older position; a second hash for the position you signed last | anything that does not extend the tree you signed last |
+| A rewrite between two of your signatures | shows when someone verifies a ledger against both | you refuse it yourself |
+| Format | OAA's own JSON documents | C2SP [tlog-checkpoint](https://c2sp.org/tlog-checkpoint) and [tlog-cosignature](https://c2sp.org/tlog-cosignature) |
+| Protocol | `POST /v1/witness` | C2SP [tlog-witness](https://c2sp.org/tlog-witness): `POST /add-checkpoint` |
+
+Because the formats are C2SP's, **you do not need this software to witness an OAA ledger**: a
+witness that already serves transparency logs over tlog-witness takes an OAA ledger as one more
+log, configured with the ledger's verifier key. The witness in this folder speaks both protocols.
+
+To witness a ledger's tree with the reference witness:
+
+```bash
+# the ledger's verifier key, from its log name and instance key (ask the operator for it, and check it)
+python ../verifier/oaa_verify.py vkey gateway.example.org/gw-1 <instance public key hex>
+# gateway.example.org/gw-1+1a2b3c4d+AQ…
+
+python oaa_witness.py serve --name witness.example.net/w1 --key witness.key \
+    --state /var/lib/oaa-witness/state.json \
+    --tree-log 'gateway.example.org/gw-1+1a2b3c4d+AQ…' --port 8790
+# verifier key for relying parties: witness.example.net/w1+5e6f7a8b+BA…   <- you publish this
+```
+
+With the FastAPI sample, put the verifier keys in a file, one per line, and set `WITNESS_TREE_LOGS`
+to it. Things that differ from position checkpoints:
+
+- **Your name** has no spaces and no `+`, and should be a domain you control and a path
+  (`witness.example.net/w1`). Relying parties pin your **verifier key**, which is derived from your
+  name and public key.
+- **Key rotation.** You trust the keys you configured. Before a gateway rotates, its operator gives
+  you the next key's verifier key; add it as a second `--tree-log` for the same log and restart, and
+  remove the old one once the rotation is done.
+- **A restored gateway** cannot extend the tree you hold, and you refuse it. You never accept a
+  second history under the same log name: your cosignature promises that every later one for that
+  name is of a tree at least as large. The gateway continues under a **new log name**
+  ([specs/16 §8](../specs/16-merkle-tree.md)), which its operator gives you with its verifier key;
+  add it as a new `--tree-log`. What you cosigned under the old name stays in your state and stays
+  served. `reset-log` is for position checkpoints only and refuses a tree log.
+- **One state file, any number of workers.** Every check-and-store reads the state anew under a file
+  lock, so several processes that share the state file cannot take a log back. Do not put the state
+  on storage without file locks.
+- **A log you stop witnessing** keeps its tree and loses its keys: remove its `--tree-log` and you
+  cosign nothing more for it, and nothing you cosigned is forgotten if you add it again.
+- **What you refused stays.** A checkpoint signed by the gateway that does not extend your tree is
+  kept and served at `GET /v1/tree-refused?log=<log>`: it is evidence against the gateway.
 
 ## Become a witness in six steps
 
@@ -150,7 +206,8 @@ from somewhere other than the witness itself.
 
 ### 6. Tell the operator, and check that checkpoints arrive
 
-The operator adds you to the gateway's configuration. In Malgra, the reference gateway:
+The operator adds you to the gateway's configuration. In the reference gateway, for position
+checkpoints:
 
 ```toml
 [witness]
@@ -176,6 +233,9 @@ first cosignature, and the gateway's `GET /v1/checkpoint` lists it.
 | `GET /v1/conflicts?log=<log>` | | Every pair of conflicting checkpoints you refused: the proof of a split view |
 | `GET /v1/history?log=<log>` | | Earlier heads you set aside after a gateway restore, each with your reason |
 | `GET /v1/witness-key` | | `{"witness", "pubkey"}` |
+| `POST /add-checkpoint` | Tree checkpoints (specs/16): `old <size>`, consistency proof lines, an empty line, the signed checkpoint | `200` your cosignature line; `409` with the size you hold (`text/x.tlog.size`); `404` a log you do not witness; `403` not signed by the log's key; `422` it does not extend your tree; `400` malformed |
+| `GET /<sha256 of the log name, hex>/checkpoint` | | The latest tree checkpoint you countersigned for that log, with the gateway's signature and yours |
+| `GET /v1/tree-refused?log=<log>` | | Signed checkpoints you refused because they did not extend your tree |
 | `GET /.well-known/oaa-witness.json` | | Who you are, your key, your logs |
 
 A checkpoint and your cosignature of it:
@@ -204,8 +264,9 @@ gateway's own signature, so anyone can check it with the two public keys alone.
   or cannot reach you) and on every conflict.
 - **Conflicts.** A conflict is evidence. Keep it, publish it, and tell the relying parties you know of.
   One legitimate cause exists: a gateway restored from a backup goes back and is refused until it passes
-  the head you hold. Its operator should tell you. Check the gateway's `ledger_restored` record, then
-  stop the witness and set the earlier head aside; it stays published at `/v1/history`:
+  the head you hold. Its operator should tell you. For position checkpoints (not for tree checkpoints,
+  see above), check the gateway's `ledger_restored` record, then stop the witness and set the earlier
+  head aside; it stays published at `/v1/history`:
 
   ```sh
   python oaa_witness.py reset-log --state state.json --log gateway.example.org/gw-1 \

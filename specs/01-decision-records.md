@@ -22,6 +22,9 @@ to check:
   names the key that comes next, as `"next": "<hex>"`; it is not yet a key of the ledger. A gateway serving several instances lists each, keyed
   by instance id: `{"instances": {"<instance_id>": <the §7.1 document>}}`.
 - That place is the channel of §7.3: a key announced after a compromise is announced there.
+- When the current key is committed to its successor (§7.4), the document states the commitment as
+  `"next_pubkey_sha256": "<hex>"`. A verifier that pins a key from the document pins the commitment
+  with it.
 - A gateway MUST serve `GET /v1/instance-keys` (§7.1) to anyone, without a credential. A verifier
   that has pinned a key from the operator's document can then follow rotations from the gateway.
 - A verifier SHOULD pin from the operator's published document, and check that the gateway's
@@ -143,6 +146,7 @@ A `decision` or `result` the table does not list for an action is read in the sa
 | `pii_blocked` | `deny` | `block` or `mixed` | as above: counts and kinds only, never values |
 | `inference_allowed` | `ok` | `allow` | `policy=on\|off pii=<…> route=local\|frontier model=<name>`; `pii` is one token (`none`, `not_scanned` for a body nothing could read such as audio, or the summary with commas). `model` is the model that answered, as in the receipt (specs/03 §1), with whitespace and control characters replaced by `_` and cut at 128 characters; left out when unknown |
 | `request_rejected` | `deny` | `duplicate_keys` | a request body that repeats a key inside one object, refused before any check read it (specs/00 §3) |
+| `request_rejected` | `deny` | `header_conflict` | OAA 1.3: a request that carries a header under both of its names with different values, refused before anything read either (specs/00 §2.1) |
 | `private_answer_verified` | `ok` | `allow` | guard id, `operated_by=customer\|operator`, the model that answered, `stream=0\|1`: a private turn answered by a guard (specs/11 §3) |
 | `attestation_verified` | `ok` | `allow` | `prompt_sha256=… checks=<n> spans=<n> mcp=<n> sandbox=<label> key=resolver\|global`, plus `launcher=<id>` and triage labels when present |
 | `attestation_rejected` | `deny` | the reason code (specs/04 §6) | the reason |
@@ -157,10 +161,11 @@ A `decision` or `result` the table does not list for an action is read in the sa
 | `mcp_tool_drift` | `deny` | `blocked` | a tool definition changed since it was pinned |
 | `tool_egress_block`, `tool_egress_warn` | | | finding kinds only |
 | `governance_downgrade` | | | a posture weaker than the strict profile requires |
-| `profiles_updated` | `ok` | `resolver` | `version=<v> entries=<n> definitions=<m> definitions_fp=<16 hex>`; Malgra adds `agent_keys=<n> launchers=<n> account_rules=<n>` (counts only) |
+| `profiles_updated` | `ok` | `resolver` | `version=<v> entries=<n> definitions=<m> definitions_fp=<16 hex>`; the reference gateway adds `agent_keys=<n> launchers=<n> account_rules=<n>` (counts only) |
 | `profiles_update_rejected` | `error` | | a payload arrived and was refused: shape, field, signature or limit, never payload content. Written once per distinct reason |
 | `profiles_poll_failed` | `error` | `resolver` | the control plane could not be reached; no payload arrived. Written once when polls start failing, not for every failed poll. The reason may name the address polled; it never carries the poll's credential |
 | `key_rotated` | `ok` | | the instance key changed (§7): `old_pubkey`, `new_pubkey` |
+| `key_committed` | `ok` | | OAA 1.3: the key in use committed to its successor (§7.4): `pubkey`, `next_pubkey_sha256` |
 | `mcp_tenant_server` | `error` | `unavailable` | a tenant's tool server could not be connected; `target` names it |
 | `mcp_tenant_trust` | `ok` | | a tenant's tool server key was trusted by the operator; `target` names it |
 | `mcp_tenant_trust` | `ok` | `pins_forgotten` | the operator dropped the pinned tool definitions of a tenant's server, so that they are pinned anew: `<n> pin(s)` |
@@ -212,11 +217,11 @@ These records have no `tenant` and are on no tenant chain.
   starts the next 24 hours. It is never on
   a tenant chain, so that a tenant's export does not change that tenant's head.
 
-Older ledgers carry earlier spellings, which a verifier reads as follows: before Malgra 1.53 a
-poll that reached no control plane was also written as `profiles_update_rejected`; before Malgra
+Older ledgers carry earlier spellings, which a verifier reads as follows: before version 1.53 of the reference gateway a
+poll that reached no control plane was also written as `profiles_update_rejected`; before its version
 1.52 a record of any action could carry `success`, `blocked`, `denied` or `warning` as its `result`
 (seen on `mcp_tool_call`, `mcp_tenant_trust`, `admin_reload`, `admin_config_patch`, `cred_vend` and
-`governance_downgrade`), meaning `ok`, `deny`, `deny` and `warn`; before Malgra 1.58 no
+`governance_downgrade`), meaning `ok`, `deny`, `deny` and `warn`; before its version 1.58 no
 `config_changed` was written, so a hash the control plane or a reload set appears only in postures.
 None of this affects the chain.
 
@@ -323,11 +328,11 @@ A gateway that exports records SHOULD send them as NDJSON with these response he
 
 | Header | Value |
 |---|---|
-| `X-Malgra-Ledger-Head-Seq` | the chain head's `seq` when the export started |
-| `X-Malgra-Ledger-Head-Hash` | the chain head's `hash` |
-| `X-Malgra-Ledger-Pubkey` | the instance public key (hex) |
-| `X-Malgra-Instance` | the instance id |
-| `X-Malgra-Audit-Next-Seq` | the `seq` to ask for next, for paging |
+| `OAA-Ledger-Head-Seq` | the chain head's `seq` when the export started |
+| `OAA-Ledger-Head-Hash` | the chain head's `hash` |
+| `OAA-Ledger-Pubkey` | the instance public key (hex) |
+| `OAA-Instance` | the instance id |
+| `OAA-Audit-Next-Seq` | the `seq` to ask for next, for paging |
 
 An export SHOULD accept these filters, all optional: `tenant`, `action`, `since_seq`, `since_ts` and
 `until_ts` (both inclusive, specs/00 §6), and `req` (one request's records). A filtered export is a
@@ -369,6 +374,9 @@ A gateway MUST serve its rotation records to anyone, at `GET /v1/instance-keys` 
 { "current": "<the key in use, hex>", "rotations": [ <key_rotated records, oldest first> ] }
 ```
 
+From OAA 1.3 the document also carries `"commitments"` (the `key_committed` records, oldest first)
+and `"next_pubkey_sha256"` (the commitment the current key is under), when there are any (§7.4).
+
 A client that pinned a key and is shown another one (in a handshake, a receipt, an export header)
 fetches this document and walks from its pinned key to `current`: each rotation MUST verify as
 above and MUST start from the key the previous one ended on. Rotations before the pinned key are
@@ -401,9 +409,123 @@ record it pins.
 ### 7.3 What rotation does not do
 
 A rotation record proves continuity as long as the old key was the gateway's alone. If the old key
-was compromised, its holder can sign a rotation to a key of their own, and nothing in the ledger
-tells the two apart. After a compromise the operator MUST announce the new key, and the last `seq`
-it vouches for, through a channel that does not depend on the gateway, and verifiers MUST pin anew.
+was compromised, its holder can sign a rotation to a key of their own, and nothing in a rotation
+record alone tells the two apart. A gateway whose key is not committed in advance (§7.4) has one
+answer to a compromise: the operator MUST announce the new key, and the last `seq` it vouches for,
+through a channel that does not depend on the gateway, and verifiers MUST pin anew.
+
+### 7.4 A key committed in advance
+
+> Added in OAA 1.3. A 1.2 verifier reads these records and fields as it reads any it does not know.
+
+A gateway can fix its next key before it needs it, so that holding the current key is not enough
+to replace it. The operator generates the next key pair, keeps its private half where the gateway's
+current key is not (offline, or in the signer's store of specs/15 under separate access), and the
+gateway writes its hash to the ledger:
+
+| Field | Value |
+|---|---|
+| `action` | `key_committed` |
+| `pubkey` | the key in use, which signs this record |
+| `next_pubkey_sha256` | hex SHA-256 of the 32 bytes of the next public key |
+| `tenant` | `null` |
+
+A rotation record gains two fields:
+
+| Field | Value |
+|---|---|
+| `possession` | hex ed25519 signature, made with the **new** key, over the canonical JSON of `{"kind": "key_possession", "record": <this record without `possession`, `hash` and `sig`>}`. It is part of the record's body, so the old key's signature covers it. |
+| `next_pubkey_sha256` | the commitment to the key after `new_pubkey`: the new key is under it from its first record on |
+
+Rules:
+
+1. **One commitment per key.** A key is under the commitment its rotation record states, or under
+   the first `key_committed` record it signs. Every later statement of a commitment for that key
+   (a second `key_committed` record, a `ledger_pruned` record, a key document) MUST state the same
+   hash. A different one MUST make verification fail: the holder of a stolen key cannot commit
+   again.
+2. **A committed key rotates only to what it committed to.** When the old key is under a
+   commitment, the rotation record MUST carry `new_pubkey` whose SHA-256 is that hash, and a
+   `possession` that verifies. A rotation to any other key, or without `possession`, MUST make
+   verification fail. `possession` matters because the next public key is published before the
+   rotation (§7): without it, anyone holding the old key could write the rotation early, and the
+   ledger would pass to a key whose holder took no part.
+3. **The chain of commitments is not left.** A rotation that fulfils a commitment SHOULD state
+   `next_pubkey_sha256` for the key it introduces. A verifier notes a key that is in use under no
+   commitment once the ledger has had one.
+4. **A commitment outlives the record that made it.** A gateway that deletes old records
+   (specs/12) MUST state the commitment in force on every `ledger_pruned` record, as
+   `next_pubkey_sha256`. It MUST serve its `key_committed` records with its rotation records, as
+   `"commitments": [ … ]` in the document of §7.1, and state the current key's commitment there
+   and in the operator's document (§1) as `next_pubkey_sha256`.
+5. A rotation of a key that is under no commitment is the rotation of §7, unchanged.
+
+A `possession` that is present MUST verify whether or not a commitment is in force.
+
+The new key signs the whole record, not only the two keys: its place in the ledger (`seq`, `prev`),
+the commitment for the key after it and what the record says about a compromise (§7.5). Whoever
+holds the old key alone can therefore not write a second rotation record for the same step that
+commits the new key to another successor, or that disowns records the operator vouches for: the new
+key's signature would not cover it. A rule that applies to every rotation a verifier is given,
+wherever its record comes from (the ledger, a slice's rotation records, a key document): when the
+verifier knows a commitment for the rotation's old key, rule 2 applies.
+
+**What a verifier needs.** A verifier learns a commitment from the ledger it verifies (the
+`key_committed` record, a rotation record, a `ledger_pruned` record), from the records and the
+document it is given with a slice, and from the operator's document. In a ledger whose
+`key_committed` record was deleted by someone who holds the key and left the commitment off the
+`ledger_pruned` record, nothing in the file shows that a commitment existed. A verifier that pinned
+the commitment with the key (§1) still refuses the rotation; one that pinned the key alone cannot.
+A verifier SHOULD therefore pin both. It takes `next_pubkey_sha256` on the word of the document it
+pins from, which is the operator's (§1): a key document handed over together with the evidence it
+is meant to support is read for its records, which are signed, and not for that field.
+
+**What this does not do.** A commitment does not stop the holder of a stolen key from signing
+records and receipts with it until the rotation, and it protects nothing if the next private key is
+kept where the current one is. It makes one thing impossible: moving the ledger to a key of the
+thief's choosing.
+
+### 7.5 After a compromise
+
+> Added in OAA 1.3.
+
+An operator who learns that the instance key was used, or may have been used, by someone else
+rotates at once to the committed key (§7.4), and says in the rotation record what it vouches for:
+
+| Field | Value |
+|---|---|
+| `compromised` | `true` |
+| `vouched_through_seq` | the `seq` of the last record the operator vouches for; `-1` when it vouches for none |
+
+Both are present or both absent. `vouched_through_seq` MUST be lower than the record's own `seq`.
+
+- The report counts only on a rotation that fulfils a commitment made in advance (§7.4 rule 2):
+  that rotation needed the next private key, which the thief does not hold. "In advance" is exact:
+  the commitment MUST have been stated at a `seq` not later than `vouched_through_seq` (by the
+  `key_committed` record, or by the rotation record that introduced the key), or be one the verifier
+  pinned from the operator's document. A commitment made among the records the report disowns may
+  be the thief's own, written to make the report count. On a rotation of an uncommitted key, or
+  with a commitment made that late, the report proves nothing about who wrote it; a verifier says
+  so, and §7.3 applies.
+- A verifier reports the records after `vouched_through_seq` and before the rotation as **not
+  vouched for**. They stay in the ledger and still verify: they are evidence of what the key signed,
+  by whomever. A receipt that pins a head among them MUST be reported as a problem.
+- Evidence signed with the compromised key and shown without the ledger (a receipt, a slice, a
+  checkpoint, an envelope of specs/17) proves nothing by its signature alone from then on, because
+  the thief can make more of it at any time. A verifier that knows of the report MUST NOT accept
+  such evidence on its signature. What counts is what the thief could not make: a **record's** place
+  in the ledger at or before `vouched_through_seq`, shown by the ledger itself or by an inclusion
+  proof into a checkpoint that witnesses cosigned before the rotation (specs/16 §5). This is the
+  reason to run tree witnesses: what they cosigned before a compromise cannot be rewritten after it.
+- A receipt is not a record. The thief can sign a new receipt that pins a genuine, vouched-for head
+  and states something else about the request. A receipt signed with the compromised key therefore
+  counts for what the ledger's own records of its request confirm, and for nothing that only the
+  receipt says; a verifier that audits such receipts against the ledger says so.
+- The operator publishes the rotation in its document (§1) at once. A verifier that holds only the
+  old key learns of the compromise there, or from the gateway's `GET /v1/instance-keys`; a
+  verifier SHOULD read the operator's document again before it relies on old evidence.
+- Guards and tool servers that pinned the old key (specs/11 §7, specs/08 §9) drop it when they are
+  told, not after the usual overlap.
 
 ## 8. Vectors
 
@@ -426,5 +548,12 @@ the restore.
 the `/v1/instance-keys` document; a rotation the old key did not sign; a ledger that ends with a
 rotation; receipts issued under each key. `expected.json` states the outcome from each pinned key.
 
-Malgra's own verifier and `verifier/oaa_verify.py` agree on every ledger case in all three
+`vectors/key-commitment/` (§7.4, §7.5): a ledger whose keys are each committed in advance, with
+the gateway's and the operator's documents; rotations to a key that was not committed, without
+`possession`, with a `possession` by another key, and out of the chain of commitments; a second,
+different commitment; a commitment carried across a deletion, and one dropped by it; a reported
+compromise with receipts on both sides of `vouched_through_seq`, and the same report on an
+uncommitted key.
+
+The reference gateway's own verifier (Rust) and `verifier/oaa_verify.py` agree on every ledger case in all three
 directories.

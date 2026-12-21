@@ -118,6 +118,8 @@ A deletion with cut `S` writes, at the head of the ledger and **before any recor
 | `retention_days` | the period in force |
 | `records` | how many records this deletion removes |
 | `older_part_end` | only while §3.1 applies: `B`, the `seq` of the first record written under §3 |
+| `tree_peaks` | OAA 1.3, for a gateway that keeps the ledger's tree (specs/16 §6): the tree hashes that stand for every record deleted so far |
+| `next_pubkey_sha256` | OAA 1.3, when the key in use is committed to its successor (specs/01 §7.4): that commitment, so that it outlives the record that made it |
 
 It MUST hold that `ts - cut_ts >= retention_days * 86400`: the record at the cut, and so every
 record before it, was older than the period when the deletion was recorded.
@@ -226,7 +228,8 @@ heads they pin.
 A verifier that pinned an earlier key needs the rotation records to reach the current one
 (specs/01 §7). A gateway MUST keep every `key_rotated` record outside the part it deletes and go on
 serving all of them at `GET /v1/instance-keys`. The verifier of a ledger that starts after a
-rotation takes them from there, as the verifier of a slice does (specs/01 §7.2).
+rotation takes them from there, as the verifier of a slice does (specs/01 §7.2). The same holds for
+its `key_committed` records (specs/01 §7.4).
 
 ## 7. The posture
 

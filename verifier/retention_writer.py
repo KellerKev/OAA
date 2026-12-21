@@ -8,10 +8,19 @@ Appends records the way a gateway does, including the fields of specs/12 §3 (`t
 those fields existed (`append(..., legacy=True)`), and restores from a backup the way specs/01 §3.1
 says (`Writer.restore`). The vectors in vectors/retention/ are written
 with it; the verifier is oaa_verify.verify_ledger.
+
+OAA 1.3: with `tree=True` the writer keeps the ledger's Merkle tree (specs/16): a deletion states the
+tree hashes of what it removes (`tree_peaks`), `Writer.checkpoint` signs the tree as a C2SP
+checkpoint, and `Writer.inclusion` and `Writer.consistency` give the proofs a gateway serves. It
+commits to its next key (`Writer.commit`) and rotates with the new key's own signature, as
+specs/01 §7.4 says. `cosign` is what a witness adds to a checkpoint.
 """
 from __future__ import annotations
 
-from oaa_verify import DAY, GENESIS_PREV, LEDGER_PRUNED, LEDGER_RESTORED, TENANT_PRUNED, record_hash
+from oaa_verify import (DAY, GENESIS_PREV, KEY_COMMITTED, LEDGER_PRUNED, LEDGER_RESTORED, NOTE_COSIGNATURE_ED25519,
+                        NOTE_ED25519, TENANT_PRUNED, Tree, _b64, checkpoint_text, consistency_proof,
+                        cosignature_message, inclusion_proof, key_commitment, note_key_id, possession_message,
+                        record_hash)
 
 BASE = {"agent_id": None, "caller": None, "decision": None, "detail": None, "handle": None,
         "on_behalf_of": None, "profile": None, "purpose": None, "req": None, "result": None,
@@ -22,12 +31,34 @@ class PruneRefused(Exception):
     """The writer will not delete: the rule named in the message forbids it."""
 
 
+def _pub(key) -> bytes:
+    from cryptography.hazmat.primitives import serialization
+    return key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+
+def sign_note(text: str, name: str, key) -> str:
+    """One signature line of a signed note (c2sp.org/signed-note), ed25519."""
+    sig = note_key_id(name, NOTE_ED25519, _pub(key)) + key.sign(text.encode("utf-8"))
+    return f"\u2014 {name} {_b64(sig)}\n"
+
+
+def cosign(note: str, witness_key, name: str, ts: int) -> str:
+    """The checkpoint with a witness's cosignature line added (c2sp.org/tlog-cosignature)."""
+    text = note[:note.rfind("\n\n") + 1]
+    sig = (note_key_id(name, NOTE_COSIGNATURE_ED25519, _pub(witness_key)) + ts.to_bytes(8, "big")
+           + witness_key.sign(cosignature_message(ts, text)))
+    return note + f"\u2014 {name} {_b64(sig)}\n"
+
+
 # ------------------------------------------------------------------------------ the writer
 class Writer:
     """A ledger as a gateway holds it: the records it still has, and the heads it continues."""
 
-    def __init__(self, key):
+    def __init__(self, key, tree: bool = False):
         self.key = key
+        self.tree = tree                 # specs/16: keep the Merkle tree and state it on deletion
+        self.hashes: list[bytes] = []    # every record's hash since seq 0: kept when records are deleted
+        self.committed: str | None = None    # specs/01 §7.4: the commitment the key in use is under
         self.records: list[dict] = []
         self.next_seq = 0
         self.last_hash = GENESIS_PREV
@@ -38,7 +69,7 @@ class Writer:
         self.older_part_end: int | None = None   # specs/12 §3.1: seq of the first record written under §3
 
     def append(self, ts: int, action: str, tenant: str | None = None, legacy: bool = False,
-               forged_ts: bool = False, forged_prev_ts: int | None = None, **fields) -> dict:
+               forged_ts: bool = False, forged_prev_ts: int | None = None, possessor=None, **fields) -> dict:
         """legacy=True writes as a gateway did before specs/12 §3: no tprev_seq/tprev_ts/prev_ts, and ts
         may step back. The first record written without it after legacy ones marks the older part's end.
 
@@ -63,22 +94,66 @@ class Writer:
             rec.update(tseq=tseq, tprev=tprev)
             if not legacy:
                 rec.update(tprev_seq=pseq, tprev_ts=pts)
+        if possessor is not None:
+            # specs/01 §7.4: the new key signs the whole rotation record, as far as it is written
+            rec["possession"] = possessor.sign(possession_message(rec)).hex()
         h = record_hash(rec)
         rec["hash"] = h
         rec["sig"] = self.key.sign(h.encode("ascii")).hex()
         if tenant is not None:
             self.heads[tenant] = (rec["tseq"] + 1, h, rec["seq"], ts)
         self.records.append(rec)
+        self.hashes.append(bytes.fromhex(h))
         self.next_seq, self.last_hash, self.last_ts = rec["seq"] + 1, h, ts   # a legacy ts may go back
         return rec
 
-    def rotate(self, ts: int, new_key, old_pub: str, new_pub: str) -> dict:
-        """A key rotation (specs/01 §7): signed with the old key; later records with the new one."""
+    def rotate(self, ts: int, new_key, old_pub: str, new_pub: str, possess: bool = False,
+               next_pub: str | None = None, vouched_through_seq: int | None = None, **fields) -> dict:
+        """A key rotation (specs/01 §7): signed with the old key; later records with the new one.
+        OAA 1.3 (§7.4): with `possess` the new key signs for itself, `next_pub` commits to the key
+        after it, and `vouched_through_seq` reports the old key as compromised (§7.5)."""
+        if next_pub is not None:
+            fields["next_pubkey_sha256"] = key_commitment(next_pub)
+        self.committed = fields.get("next_pubkey_sha256")
+        if vouched_through_seq is not None:
+            fields.update(compromised=True, vouched_through_seq=vouched_through_seq)
         rec = self.append(ts, "key_rotated", result="ok", decision="rotate", agent_id="operator",
-                          old_pubkey=old_pub, new_pubkey=new_pub)
+                          possessor=new_key if possess else None,
+                          old_pubkey=old_pub, new_pubkey=new_pub, **fields)
         self.rotations.append(rec)
         self.key = new_key
         return rec
+
+    def commit(self, ts: int, next_pub: str) -> dict:
+        """specs/01 §7.4: the key in use commits to the key that will replace it."""
+        self.committed = self.committed or key_commitment(next_pub)        # the first one stands
+        return self.append(ts, KEY_COMMITTED, result="ok", decision="commit", agent_id="operator",
+                           pubkey=_pub(self.key).hex(), next_pubkey_sha256=key_commitment(next_pub))
+
+    # -------------------------------------------------------------- the tree (specs/16)
+    def tree_root(self, size: int | None = None) -> bytes:
+        t = Tree()
+        for h in self.hashes[:self.next_seq if size is None else size]:
+            t.add(h)
+        return t.root()
+
+    def checkpoint(self, origin: str, size: int | None = None, key=None) -> str:
+        """The signed checkpoint of the first `size` records (all of them by default)."""
+        size = self.next_seq if size is None else size
+        text = checkpoint_text(origin, size, self.tree_root(size))
+        return text + "\n" + sign_note(text, origin, key or self.key)
+
+    def inclusion(self, origin: str, seq: int, size: int | None = None) -> dict:
+        """What GET /v1/tree/inclusion answers (specs/16 §5)."""
+        size = self.next_seq if size is None else size
+        return {"log": origin, "seq": seq, "size": size, "hash": self.hashes[seq].hex(),
+                "proof": [h.hex() for h in inclusion_proof(self.hashes, seq, size)]}
+
+    def consistency(self, origin: str, old: int, new: int | None = None) -> dict:
+        """What GET /v1/tree/consistency answers (specs/16 §5)."""
+        new = self.next_seq if new is None else new
+        return {"log": origin, "old": old, "new": new,
+                "proof": [h.hex() for h in consistency_proof(self.hashes, old, new)]}
 
     def cut_for(self, now: int, retention_days: int) -> int | None:
         """The furthest cut the period allows: the last record that is itself older than the period,
@@ -93,7 +168,7 @@ class Writer:
             cut = r["seq"]
         return cut
 
-    def prune(self, cut: int, now: int, retention_days: int) -> dict:
+    def prune(self, cut: int, now: int, retention_days: int, carry: bool = True) -> dict:
         """Delete every record with seq < cut (specs/12 §4). The deletion's own records are
         written first; only then are the old ones dropped."""
         first = self.records[0]["seq"]
@@ -112,6 +187,13 @@ class Writer:
         if legacy_kept and not (older and all(r["seq"] < b for r in legacy_kept)):
             raise PruneRefused("a record from the cut on was written before specs/12 §3 (no prev_ts or tprev fields)")
         extra = {"older_part_end": b} if older else {}
+        if self.tree:                    # specs/16 §6: the tree hashes of everything deleted so far
+            t = Tree()
+            for h in self.hashes[:cut]:
+                t.add(h)
+            extra["tree_peaks"] = [h.hex() for h in t.peaks()]
+        if self.committed and carry:     # specs/01 §7.4: the commitment outlives the record that made it
+            extra["next_pubkey_sha256"] = self.committed
         p = self.append(now, LEDGER_PRUNED, result="ok", through_seq=cut - 1, through_hash=gone[-1]["hash"],
                         cut_ts=at_cut["ts"], retention_days=retention_days, records=len(gone), **extra)
         lost: dict = {}
@@ -133,6 +215,7 @@ class Writer:
         so. The records after it are gone; the chains go on from the backup's heads."""
         first = self.records[0]["seq"]
         self.records = self.records[:through_seq - first + 1]
+        self.hashes = self.hashes[:through_seq + 1]
         last = self.records[-1]
         self.next_seq, self.last_hash, self.last_ts = last["seq"] + 1, last["hash"], last["ts"]
         self.heads = {}

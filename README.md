@@ -79,8 +79,11 @@ its decision on it like any other.
 | **The recorded decisions are authentic, in order and unaltered** | a hash-chained ledger, each record signed; an edited, removed or reordered record fails at that exact record | the gateway's key is the one you pinned |
 | **The record was not rewritten or cut short afterwards** | every receipt pins the ledger head it was issued at; a ledger shown later must agree with every receipt anyone holds | someone kept receipts |
 | **The record was not rewritten, cut short or shown differently to others, even for those without receipts** | independent witnesses countersign the gateway's signed checkpoints of its head; a ledger must agree with every cosigned checkpoint | a witness you trust, not run by the operator |
+| **A witness never signed two histories of the record** | the ledger is also a Merkle tree; a witness cosigns a checkpoint only with a proof that it extends the tree it cosigned before (specs/16, the C2SP witness protocol) | as above |
+| **This record is in the witnessed history, shown without the ledger** | an inclusion proof from the head a receipt pins to a cosigned checkpoint: a few hashes | as above |
 | **This request was recorded** | the receipt counts the request's records up to the head it pins, under the gateway's signature | the caller kept the receipt |
 | **The gateway's key changed, and it is still the same gateway** | a rotation is one ledger record, signed with the old key and naming the new one; a verifier follows the records from the key it pinned | the old key was not compromised when it signed the rotation |
+| **A stolen key cannot take the ledger over** | the next key is committed in advance by its hash, and a rotation must go to it and carry the new key's own signature; after a compromise the rotation states which records the operator vouches for (specs/01 §7.4, §7.5) | the next private key is kept apart from the current one; the verifier pinned the commitment or sees it in the ledger |
 | **A tenant's own slice of the record is complete** | every record of a tenant links to that tenant's previous one, and receipts pin the head of that chain; a slice with a record left out or cut short fails | the tenant kept its latest receipt |
 | **This response was governed, and how** | a signed receipt bound to the request: policy, masking, route, sandbox, the model that answered | as above |
 | **The agent attested its controls on exactly this request** | a signed attestation bound to the request body, single use | the agent's key is registered with the gateway |
@@ -112,11 +115,12 @@ python verifier/oaa_verify.py ledger vectors/ledger/tampered.jsonl --pubkey $KEY
 |---|---|
 | **An agent** that signs its own checks | specs 04 to 08; [Wolfgang](https://github.com/KellerKev/wolfgang) is the reference |
 | **An audit tool** that checks any OAA gateway | specs 01 to 03 and the offline verifier |
-| **A gateway** whose evidence others can verify | all sixteen, and the vectors to test against |
+| **A gateway** whose evidence others can verify | all of them, and the vectors to test against |
+| **A witness** for someone else's gateway | spec 16, which uses the [C2SP witness protocol](https://c2sp.org/tlog-witness); [`witness/`](witness) has a reference witness |
 
 ## Specifications
 
-**Core, version 1.2.** These define the evidence and how it is verified.
+**Core, version 1.3.** These define the evidence and how it is verified.
 
 | # | Document | What it covers |
 |---|---|---|
@@ -132,6 +136,8 @@ python verifier/oaa_verify.py ledger vectors/ledger/tampered.jsonl --pubkey $KEY
 | 13 | [Evidence packs](specs/13-evidence-packs.md) | A report about one tenant, sealed by a signed record on that tenant's chain, with the gateway's posture inside |
 | 14 | [Witnesses and complete records](specs/14-witnesses.md) | Receipts that count their request's records, and independent witnesses that countersign the ledger head (1.1) |
 | 15 | [The signer apart from the gateway](specs/15-split-signer.md) | Keys, ledger and forwarding in a small separate process; what it refuses to sign; what only it states in a receipt (1.2) |
+| 16 | [The ledger as a Merkle tree](specs/16-merkle-tree.md) | The ledger's records as an RFC 9162 tree; checkpoints, cosignatures and the witness protocol in the C2SP formats; inclusion and consistency proofs (1.3) |
+| 17 | [COSE envelope](specs/17-cose-envelope.md) | A receipt or a record inside a COSE_Sign1 with the header of a SCITT Signed Statement; the payload is unchanged (1.3) |
 
 **Profiles, as implemented.** These document the transports the reference implementations use
 today. Each states its known limitations, and each is to be revised in a later version; the core
@@ -158,6 +164,10 @@ domain ([CC0 1.0](vectors/LICENSE)), so any implementation can copy them.
 |---|---|
 | `ledger/` | 01: valid, slice, tampered, reordered, truncated and rewritten ledgers, with the expected outcome of each |
 | `key-rotation/` | 01 §7: one ledger under three successive keys, a tenant's slice, the served key document, a forged rotation, receipts under each key |
+| `key-commitment/` | 01 §7.4, §7.5: keys committed in advance, rotations that break a commitment or lack the new key's signature, a commitment carried across a deletion, a reported compromise |
+| `tree/` | 16: a ledger with checkpoints cosigned by two witnesses, inclusion and consistency proofs, rewritten, shortened, pruned, restored and rotated ledgers, a split view; known answers from RFC 6962 and C2SP |
+| `cose.json` | 17: a receipt and records in COSE envelopes, and envelopes a verifier refuses |
+| `split-signer.json`, `split-signer-1.3.json` | 15: what a signer apart from the gateway signs and refuses |
 | `tenant-chain/` | 01 §5.3, 03: a two-tenant ledger with tenant chains, complete and incomplete slices, a renumbered ledger, the older form without `tprev_seq` and `tprev_ts`, a record that misstates them, receipts that pin a tenant's head |
 | `retention/` | 12: a three-tenant ledger before and after one and two deletions, tenants' slices, a silent tenant, a pending deletion, forgeries an operator holding the key could write, a rotation inside the deleted part, ledgers with an older part, receipts from before and after the cut, a `ts` or `prev_ts` set back, a restore from a backup and the receipts across it |
 | `posture-attestation.json`, `governance-statement.json` | 02: a posture attestation; statements of what a gateway does with private turns |
@@ -176,9 +186,10 @@ domain ([CC0 1.0](vectors/LICENSE)), so any implementation can copy them.
 
 [`verifier/oaa_verify.py`](verifier) implements, in one file, every check that needs nothing but
 the documents and the pinned keys: ledgers, tenant slices and key rotations, receipts and their
-audit against a ledger, posture attestations, governance statements, control-plane payloads, guard
-requests and verdicts, vouchers and sandbox proofs, request attestations for inference requests and
-for tool calls, and evidence packs. Checks that need a
+audit against a ledger, key commitments, witnessed checkpoints of both kinds, inclusion and
+consistency proofs, COSE envelopes, posture attestations, governance statements, control-plane
+payloads, guard requests and verdicts, vouchers and sandbox proofs, request attestations for
+inference requests and for tool calls, and evidence packs. Checks that need a
 live party (the channel handshakes, a gateway's posture and egress matching against its policy,
 private answers) are made by the implementations. Its only dependency is `cryptography`.
 
@@ -187,10 +198,18 @@ pip install cryptography
 python verifier/oaa_verify.py ledger audit.jsonl --pubkey <instance key>
 python verifier/oaa_verify.py ledger tenant-42.jsonl --pubkey <instance key> --tenant 42
 python verifier/oaa_verify.py receipt "$RECEIPT" --pubkey <instance key>
+python verifier/oaa_verify.py tree audit.jsonl --pubkey <instance key> \
+    --checkpoints checkpoints.txt --witness <witness verifier key> --need 2
 ```
 
-It agrees with Malgra's own verifier on every vector, and on a live ledger of more than 90,000
-records.
+On every vector of versions 1.0 to 1.2 it agrees with the reference gateway's own verifier, which
+is written in Rust, and the two agree on a live ledger of more than 100,000 records. What version
+1.3 adds (specs 16 and 17, and specs/01 §7.4 and §7.5) is implemented by this verifier, the
+reference writer next to it and the reference witness, and by the reference gateway: its checkpoints,
+cosignatures, proofs, receipt envelopes and key commitments verify here, and it is cosigned by the
+reference witness. All of these have the same author; the C2SP formats are checked against the
+known answers of RFC 6962 and c2sp.org/signed-note, and a test against a witness written by others
+is still to come.
 
 ## Implementations
 
@@ -200,7 +219,8 @@ records.
 | [SMCP](https://github.com/KellerKev/smcp) | The secure tool channel and its federation layer, with the Python library; spec 08 profiles it, and its §6 defines delegation chains | 08 |
 | [Rixi](https://github.com/KellerKev/rixi) | An open platform for AI and ML training; its agent speaks SMCP v3 and 4.0 with delegation chains | 08 |
 | [Zettelkasten memory](https://github.com/KellerKev/zettelkasten-memory) | Graph memory for agents, served as an SMCP v3 and 4.0 tool server that receives delegation chains | 08 |
-| Malgra | The gateway where the formats were first implemented; source available to partners and their clients for audit | 00 to 08, 10 to 13, gateway side (09 is defined over SMCP v3; Malgra's tool surfaces speak SMCP 4.0) |
+| This repository | The offline verifier, a reference writer for retention, the tree and key commitments ([`verifier/`](verifier)), and a reference witness ([`witness/`](witness)) (Apache 2.0) | verification of 00 to 05 and 10 to 17; the witness side of 14 and 16 |
+| Malgra | The reference gateway, where the formats were first implemented; source available to partners and their clients for audit | 00 to 08, 10 to 17 (17: receipts; records not yet in envelopes), gateway side (09 is defined over SMCP v3; Malgra's tool surfaces speak SMCP 4.0) |
 
 Wolfgang, Rixi and Zettelkasten memory reproduce `vectors/smcp-v3.json` and SMCP's delegation-chain
 conformance vectors. Wolfgang's test suite loads every vector in this repository and checks the
@@ -217,9 +237,10 @@ key-rotation and retention case, and every evidence pack case.
   [CC0 1.0](vectors/LICENSE).
 - **Compatibility:** an implementation may call itself **OAA-compatible** for a specification only
   if it reproduces every test vector for that specification.
-- **The name Malgra:** the gateway where the formats were first implemented, which is why some wire
-  names start with `Malgra` (specs/00). Its source is available to partners and their clients for
-  audit; the name is not licensed.
+- **The name Malgra:** the gateway where the formats were first implemented, which the
+  specifications call the reference gateway. Until version 1.2 the HTTP headers began with
+  `X-Malgra-`; they now have neutral names, and the earlier ones are still accepted (specs/00 §2.1).
+  Its source is available to partners and their clients for audit; the name is not licensed.
 
 ## Security
 
@@ -233,9 +254,13 @@ OAA builds on existing standards and sits next to several others:
   Ed25519 ([RFC 8032](https://www.rfc-editor.org/rfc/rfc8032)), JWS and JWT (RFC 7515, RFC 7519,
   and the practices of RFC 8725).
 - **Transparency logs:** Certificate Transparency ([RFC 9162](https://www.rfc-editor.org/rfc/rfc9162))
-  and the IETF SCITT work on signed statements and receipts solve a related problem with Merkle
-  trees and independent log operators. OAA's ledger is a single-writer hash chain, pinned by
-  receipts; it does not replace an external transparency log, and can feed one.
+  and the IETF SCITT architecture ([RFC 9943](https://www.rfc-editor.org/rfc/rfc9943)) solve a
+  related problem with Merkle trees and independent log operators. OAA's ledger is a single-writer
+  hash chain, pinned by receipts. Since 1.3 it is also a Merkle tree in the formats of that field:
+  the tree of RFC 9162, and the checkpoint, cosignature and witness protocol of
+  [C2SP](https://c2sp.org) (specs/16), so that existing witnesses can cosign it. A receipt or a
+  record can be carried as a COSE_Sign1 with the header of a SCITT Signed Statement (specs/17) and
+  registered with a transparency service; OAA does not depend on one.
 - **Remote attestation:** in the IETF RATS architecture
   ([RFC 9334](https://www.rfc-editor.org/rfc/rfc9334)), attestation is evidence rooted in hardware.
   OAA's attestations are signed statements by software, as in in-toto and SLSA; they can carry
@@ -246,12 +271,16 @@ OAA builds on existing standards and sits next to several others:
 
 ## Status
 
-Version 1.2, final since 2026-12-18 (1.1: 2026-12-16, 1.0: 2026-12-15), by [Kevin Keller](https://kevinkeller.org), author and editor. The core specifications
-change only through a new version (specs/00 §7); optional fields may be added at any time. The
-profiles (06 to 09) are documented as implemented and will be revised.
+Version 1.3, stable since 2026-12-21 (1.2: 2026-12-18, 1.1: 2026-12-16, 1.0: 2026-12-15), by [Kevin Keller](https://kevinkeller.org), author and editor.
+A version is **stable**: nothing in it changes incompatibly, a later version only adds, and
+evidence made under it stays verifiable (specs/00 §7.1). It is not a claim that the design is
+finished: the formats have one author so far, review by others has only begun, and they stay open
+to revision by a standards body. The profiles (06 to 09) are documented as implemented and will be
+revised.
 
-Release 1.2.1 (2026-12-20) changes only the wording of this README's opening, which now states the problem OAA
-solves, and of the citation metadata; the specifications are those of version 1.2.
+Version 1.3 adds the ledger as a Merkle tree with witnesses in the C2SP formats (16), keys
+committed in advance and a procedure for a compromised key (01 §7.4, §7.5), an optional COSE
+envelope (17), and neutral header names (00 §2.1). Nothing in 1.2 changes.
 
 To cite OAA, use the concept DOI [10.5281/zenodo.25300180](https://doi.org/10.5281/zenodo.25300180),
 which always resolves to the latest version, or the DOI of one release, which `CITATION.cff` lists

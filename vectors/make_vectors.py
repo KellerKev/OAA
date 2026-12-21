@@ -837,6 +837,10 @@ def main() -> None:
     evidence_pack_vectors()
     witness_vectors(recs, events, receipt_body)
     split_signer_vectors(recs, receipt_body)
+    tree_vectors()
+    key_commitment_vectors()
+    cose_vectors(recs, receipt_body)
+    split_signer_13_vectors(recs, receipt_body)
 
 
 # ------------------------------------------------------------- the signer apart (specs/15, OAA 1.2)
@@ -1430,6 +1434,497 @@ def retention_vectors() -> None:
                                     "before_retained": 1},
             "cut-too-far.jsonl": {"mode": "full", "ok": False, "ledger_fails": True},
         },
+    })
+
+
+# ------------------------------------------------- the ledger as a Merkle tree (specs/16, OAA 1.3)
+TREE_KEY = test_key("oaa test vector: tree instance key")
+TREE_KEY2 = test_key("oaa test vector: tree instance key 2")
+TREE_LOG = "gateway.example/gw-test-1"
+TREE_LOG_RESTORED = "gateway.example/gw-test-1-r1"      # the same ledger after a restore (specs/16 §8)
+TREE_T0 = 1767225600
+
+
+def write_text(name: str, text: str) -> None:
+    (HERE / name).parent.mkdir(parents=True, exist_ok=True)
+    (HERE / name).write_text(text, encoding="utf-8")
+
+
+def tree_fill(w, first: int, last: int) -> None:
+    """One record a minute: tenant A's requests (two records each), a refusal now and then, and the
+    gateway's own records."""
+    for i in range(first, last + 1):
+        ts = TREE_T0 + 60 * i
+        if i % 5 == 0:
+            w.append(ts, "profiles_updated", result="ok", decision="resolver")
+        elif i % 5 == 4:
+            w.append(ts, "policy_block", tenant="B", result="deny", decision="injection", req=f"b{i:015d}")
+        else:
+            w.append(ts, "inference_allowed", tenant="A", result="ok", decision="allow", req=f"a{i:015d}")
+
+
+def tree_vectors() -> None:
+    """A ledger with its Merkle tree: checkpoints in the C2SP format cosigned by two witnesses,
+    inclusion and consistency proofs, and what a changed, shortened, pruned, restored and rotated
+    ledger gives (specs/16)."""
+    from retention_writer import Writer, cosign
+    from oaa_verify import LEDGER_PRUNED, vkey, NOTE_COSIGNATURE_ED25519, tree_root
+    D = "tree/"
+    W1, W2, W3 = "w1.example/witness", "w2.example/witness", "w3.example/witness"
+
+    def at(i: int) -> int:
+        return TREE_T0 + 60 * i
+
+    w = Writer(TREE_KEY, tree=True)
+    tree_fill(w, 0, 12)
+    recs = list(w.records)
+    write_lines(D + "ledger.jsonl", recs)
+    cp5 = cosign(w.checkpoint(TREE_LOG, 5), WITNESS_1, W1, at(4) + 30)
+    cp8 = cosign(w.checkpoint(TREE_LOG, 8), WITNESS_1, W1, at(7) + 30)
+    cp13 = cosign(cosign(w.checkpoint(TREE_LOG, 13), WITNESS_1, W1, at(12) + 30), WITNESS_2, W2, at(12) + 31)
+    write_text(D + "checkpoints.txt", cp5 + "\n" + cp8 + "\n" + cp13)
+    write_text(D + "checkpoint-8.txt", cp8)
+    write_text(D + "checkpoint-13.txt", cp13)
+    write_json(D + "inclusion-7-of-13.json", w.inclusion(TREE_LOG, 7, 13))
+    write_json(D + "inclusion-0-of-8.json", w.inclusion(TREE_LOG, 0, 8))
+    write_json(D + "consistency-8-13.json", w.consistency(TREE_LOG, 8, 13))
+    wrong = w.inclusion(TREE_LOG, 7, 13)
+    wrong["hash"] = recs[6]["hash"]
+    write_json(D + "inclusion-other-record.json", wrong)
+    short = w.consistency(TREE_LOG, 8, 13)
+    short["proof"] = short["proof"][:-1]
+    write_json(D + "consistency-short.json", short)
+    body = {"agent": "coder", "config_hash": "5d41402abc4b2a76b9719d911017c592ae7f0c1e8d6c8e4f1b2a3c4d5e6f7a8b",
+            "instance": "gw-test-1", "ledger_hash": recs[7]["hash"], "ledger_seq": 7, "pii": "none",
+            "policy": "allow", "records": 1, "req": recs[7]["req"], "route": "frontier", "sandbox": "none",
+            "tenant": "A", "ts": recs[7]["ts"], "ver": "1.80.0"}
+    c = canonical(body).encode("utf-8")
+    receipt = f"v1.{b64url(c)}.{TREE_KEY.sign(c).hex()}"
+
+    # the operator, who holds the key, changes record 6 and signs everything after it again
+    rw = Writer(TREE_KEY, tree=True)
+    tree_fill(rw, 0, 5)
+    rw.append(at(6), "inference_allowed", tenant="A", result="ok", decision="allow", req="a" + "9" * 15)
+    tree_fill(rw, 7, 12)
+    write_lines(D + "rewritten.jsonl", rw.records)
+    write_lines(D + "truncated.jsonl", recs[:10])
+    forked8 = cosign(rw.checkpoint(TREE_LOG, 8), WITNESS_2, W2, at(7) + 40)
+    write_text(D + "checkpoints-split.txt", cp8 + "\n" + forked8)
+    write_text(D + "checkpoints-early.txt", cosign(w.checkpoint(TREE_LOG, 13), WITNESS_1, W1, at(12) - 301))
+    stranger = test_key("oaa test vector: not an instance key")
+    write_text(D + "checkpoints-wrong-key.txt", cosign(w.checkpoint(TREE_LOG, 13, key=stranger), WITNESS_1, W1, at(13)))
+    bad = cosign(w.checkpoint(TREE_LOG, 13), WITNESS_1, W1, at(13))
+    other = cosign(w.checkpoint(TREE_LOG, 8), WITNESS_1, W1, at(13))
+    write_text(D + "checkpoints-bad-cosignature.txt",                     # the witness's line of another checkpoint
+               bad[:bad.rfind("— " + W1)] + other[other.rfind("— " + W1):])
+    write_text(D + "checkpoints-untrusted.txt", cosign(w.checkpoint(TREE_LOG, 13), WITNESS_3, W3, at(13)))
+
+    # retention: a deletion states the tree hashes of what it removed
+    p = Writer(TREE_KEY, tree=True)
+    tree_fill(p, 0, 20)
+    early = cosign(p.checkpoint(TREE_LOG, 6), WITNESS_1, W1, at(5) + 30)
+    mid = cosign(p.checkpoint(TREE_LOG, 18), WITNESS_1, W1, at(17) + 30)
+    now = at(20) + 200 * 86400
+    p.prune(11, now, 180)
+    for i in range(3):
+        p.append(now + 60 * (i + 1), "inference_allowed", tenant="A", result="ok", decision="allow",
+                 req=f"a{100 + i:015d}")
+    late = cosign(cosign(p.checkpoint(TREE_LOG), WITNESS_1, W1, now + 240), WITNESS_2, W2, now + 241)
+    write_lines(D + "pruned.jsonl", p.records)
+    write_text(D + "pruned-checkpoints.txt", early + "\n" + mid + "\n" + late)
+    write_json(D + "pruned-inclusion-3.json", p.inclusion(TREE_LOG, 3))           # a deleted record's hash
+    write_json(D + "pruned-consistency.json", p.consistency(TREE_LOG, 18))
+    write_text(D + "pruned-checkpoint-18.txt", mid)
+    write_text(D + "pruned-checkpoint-latest.txt", late)
+    np_ = Writer(TREE_KEY)                                                       # the same, by a 1.2 gateway
+    tree_fill(np_, 0, 20)
+    np_.prune(11, now, 180)
+    write_lines(D + "pruned-no-peaks.jsonl", np_.records)
+    wp = [dict(r) for r in p.records]
+    k = next(k for k, r in enumerate(wp) if r["action"] == LEDGER_PRUNED)
+    wp[k]["tree_peaks"] = [wp[k]["tree_peaks"][0], "00" * 32, wp[k]["tree_peaks"][2]]
+    write_lines(D + "pruned-wrong-peaks.jsonl", ret_relink(wp, TREE_KEY))
+
+    # a restore from a backup: the tree forks, and the record of the restore says so
+    r = Writer(TREE_KEY, tree=True)
+    tree_fill(r, 0, 9)
+    before = cosign(r.checkpoint(TREE_LOG, 6), WITNESS_1, W1, at(5) + 30)
+    lost = cosign(r.checkpoint(TREE_LOG, 10), WITNESS_1, W1, at(9) + 30)
+    lost_hash = r.records[-1]["hash"]
+    r.restore(6, at(11), lost_through_seq=9, lost_through_hash=lost_hash)
+    tree_fill(r, 12, 14)
+    # the restored ledger goes on under a new log name: no witness cosigns a second history of the old one
+    after = cosign(r.checkpoint(TREE_LOG_RESTORED), WITNESS_1, W1, at(14) + 30)
+    write_lines(D + "restored.jsonl", r.records)
+    write_text(D + "restored-checkpoints.txt", before + "\n" + lost + "\n" + after)
+    # the same checkpoint of ten records, cosigned after the restore was recorded: nothing explains it
+    write_text(D + "restored-checkpoints-late.txt", cosign(lost[:lost.rfind("— " + W1)], WITNESS_1, W1, at(11) + 5))
+    # and with the gateway's signature alone: nobody dated it, so the restore does not explain it either
+    write_text(D + "restored-checkpoints-uncosigned.txt", lost[:lost.rfind("— " + W1)])
+
+    # a key rotation: the checkpoint is signed with the key in force at its head
+    k = Writer(TREE_KEY, tree=True)
+    tree_fill(k, 0, 4)
+    old_cp = cosign(k.checkpoint(TREE_LOG), WITNESS_1, W1, at(4) + 30)
+    k.rotate(at(5), TREE_KEY2, pub_hex(TREE_KEY), pub_hex(TREE_KEY2))
+    tree_fill(k, 6, 9)
+    new_cp = cosign(k.checkpoint(TREE_LOG), WITNESS_1, W1, at(9) + 30)
+    write_lines(D + "rotated.jsonl", k.records)
+    write_text(D + "rotated-checkpoints.txt", old_cp + "\n" + new_cp)
+    write_text(D + "rotated-checkpoints-old-key.txt",
+               cosign(k.checkpoint(TREE_LOG, key=TREE_KEY), WITNESS_1, W1, at(9) + 30))
+    write_json(D + "rotated-instance-keys.json", {"current": pub_hex(TREE_KEY2), "rotations": k.rotations})
+    write_text(D + "rotated-checkpoint-old.txt", old_cp)
+    write_text(D + "rotated-checkpoint-new.txt", new_cp)
+    # whoever kept the first key signs, after the rotation, another tree of the size it once signed
+    fk = Writer(TREE_KEY, tree=True)
+    tree_fill(fk, 0, 3)
+    fk.append(at(4), "inference_allowed", tenant="A", result="ok", decision="allow", req="a" + "8" * 15)
+    write_text(D + "rotated-checkpoints-retired-key.txt", old_cp + "\n" + fk.checkpoint(TREE_LOG) + "\n" + new_cp)
+
+    ct_leaves = ["", "00", "10", "2021", "3031", "40414243", "5051525354555657", "606162636465666768696a6b6c6d6e6f"]
+    witnesses = {W1: pub_hex(WITNESS_1), W2: pub_hex(WITNESS_2)}
+    write_json(D + "expected.json", {
+        "description": "The ledger as a Merkle tree (specs/16, OAA 1.3): checkpoints, cosignatures, proofs. "
+                       "Test-only keys; never edit these files.",
+        "instance_pubkey": pub_hex(TREE_KEY),
+        "second_instance_pubkey": pub_hex(TREE_KEY2),
+        "log": TREE_LOG,
+        "log_after_restore": TREE_LOG_RESTORED,
+        "log_vkey": vkey(TREE_LOG, pub_hex(TREE_KEY)),
+        "witnesses": witnesses,
+        "witness_vkeys": {n: vkey(n, k_, NOTE_COSIGNATURE_ED25519) for n, k_ in witnesses.items()},
+        "untrusted_witness": {W3: pub_hex(WITNESS_3)},
+        "known_answers": {
+            "source": "RFC 6962 tree hashes of the Certificate Transparency reference test leaves, and the "
+                      "example of c2sp.org/signed-note",
+            "leaves_hex": ct_leaves,
+            "roots": [tree_root([bytes.fromhex(x) for x in ct_leaves[:n]]).hex() for n in range(0, 9)],
+            "note_vkey": "example.com/foo+530d903a+AekyeRrm56hApGFkyQR4ZCbV54Id2LKaANYcrnKv3U2k",
+            "note": "This is an example message.\n\n— example.com/foo "
+                    "Uw2QOkn8srV1yJGh2VYRlL1Tnagv1YEq6TfXppzi2ONncAlTgK7Ztg1ERYNZXsYjOBH3mFXmRKuwHjG1Yu72IneyaQM=\n",
+        },
+        "tree": {"ledger.jsonl": {"size": 13, "root": w.tree_root().hex()}},
+        "audit": {
+            "ledger.jsonl + checkpoints.txt": {"ok": True, "checked": 3, "need": 2, "latest": [13, at(12) + 30]},
+            "ledger.jsonl + checkpoint-8.txt": {"ok": False, "checked": 1, "need": 2, "problem": "cosigned by 2"},
+            "rewritten.jsonl + checkpoints.txt": {"ok": False, "checked": 1, "problems": 2,
+                                                  "problem": "another root"},
+            "truncated.jsonl + checkpoints.txt": {"ok": False, "checked": 2, "problems": 1, "problem": "cut short"},
+            "ledger.jsonl + checkpoints-split.txt": {"ok": False, "problem": "split view"},
+            "ledger.jsonl + checkpoints-early.txt": {"ok": False, "problem": "later than the time"},
+            "ledger.jsonl + checkpoints-wrong-key.txt": {"ok": False, "problem": "not signed with the instance key"},
+            "ledger.jsonl + checkpoints-bad-cosignature.txt": {"ok": False, "problem": "is invalid"},
+            "ledger.jsonl + checkpoints-untrusted.txt": {"ok": False, "checked": 1, "need": 1,
+                                                         "problem": "cosigned by 1 trusted"},
+            "pruned.jsonl + pruned-checkpoints.txt": {"ok": True, "checked": 2, "before_retained": 1, "need": 2},
+            "pruned-no-peaks.jsonl + pruned-checkpoints.txt": {"ok": False, "problem": "without their tree hashes"},
+            "pruned-wrong-peaks.jsonl + pruned-checkpoints.txt": {"ok": False, "problem": "another root"},
+            "restored.jsonl + restored-checkpoints.txt": {"ok": False, "problem": "say which log"},
+            "restored.jsonl + restored-checkpoints.txt, the log before the restore": {
+                "log": TREE_LOG, "ok": True, "checked": 1, "lost_in_restore": 1},
+            "restored.jsonl + restored-checkpoints.txt, the log after it": {
+                "log": TREE_LOG_RESTORED, "ok": True, "checked": 1, "lost_in_restore": 0},
+            "restored.jsonl + restored-checkpoints-late.txt": {"ok": False, "checked": 0, "problem": "another root"},
+            "restored.jsonl + restored-checkpoints-uncosigned.txt": {"ok": False, "checked": 0,
+                                                                     "problem": "another root"},
+            "rotated.jsonl + rotated-checkpoints.txt": {"ok": True, "checked": 2},
+            "rotated.jsonl + rotated-checkpoints-retired-key.txt": {"ok": True, "checked": 2,
+                                                                    "note": "prove nothing"},
+            "rotated.jsonl + rotated-checkpoints-old-key.txt": {"ok": False,
+                                                                "problem": "not signed with the instance key"},
+        },
+        "receipt": receipt,
+        "inclusion": {
+            "inclusion-7-of-13.json + checkpoint-13.txt": {"ok": True, "seq": 7, "receipt": True},
+            "inclusion-0-of-8.json + checkpoint-8.txt": {"ok": True, "seq": 0},
+            "inclusion-7-of-13.json + checkpoint-8.txt": {"ok": False, "error": "tree of 13 records"},
+            "inclusion-other-record.json + checkpoint-13.txt": {"ok": False, "error": "inclusion proof invalid"},
+            "pruned-inclusion-3.json + pruned-checkpoint-latest.txt": {"ok": True, "seq": 3},
+        },
+        # a checkpoint without the ledger: signed with the key in force at its head (specs/16 §2)
+        "checkpoint": {
+            "rotated-checkpoint-old.txt": {"rotations": "rotated-instance-keys.json", "ok": True, "size": 5},
+            "rotated-checkpoint-new.txt": {"rotations": "rotated-instance-keys.json", "ok": True, "size": 10},
+            "rotated-checkpoints-old-key.txt": {"rotations": "rotated-instance-keys.json", "ok": False,
+                                                "error": "not signed with the instance key in force"},
+            "rotated-checkpoint-new.txt, pinned the second key": {
+                "pin": "second", "rotations": "rotated-instance-keys.json", "ok": True, "size": 10},
+            "rotated-checkpoint-old.txt, pinned the second key": {
+                "pin": "second", "rotations": "rotated-instance-keys.json", "ok": False,
+                "error": "before the pinned key"},
+        },
+        "consistency": {
+            "consistency-8-13.json: checkpoint-8.txt -> checkpoint-13.txt": {"ok": True},
+            "consistency-short.json: checkpoint-8.txt -> checkpoint-13.txt": {"ok": False,
+                                                                              "error": "consistency proof invalid"},
+            "pruned-consistency.json: pruned-checkpoint-18.txt -> pruned-checkpoint-latest.txt": {"ok": True},
+        },
+    })
+
+
+# ------------------------------------------- a key committed in advance (specs/01 §7.4, §7.5, OAA 1.3)
+def key_commitment_vectors() -> None:
+    from retention_writer import Writer
+    from oaa_verify import key_commitment, record_hash
+    D = "key-commitment/"
+    K = [test_key(f"oaa test vector: committed instance key {i}") for i in range(4)]
+    P = [pub_hex(k) for k in K]
+    stranger = test_key("oaa test vector: not an instance key")
+    T = TREE_T0
+
+    def start() -> "Writer":
+        w = Writer(K[0])
+        tree_fill(w, 0, 1)
+        w.commit(T + 150, P[1])
+        tree_fill(w, 3, 5)
+        return w
+
+    w = start()
+    w.rotate(T + 370, K[1], P[0], P[1], possess=True, next_pub=P[2])
+    tree_fill(w, 7, 9)
+    w.rotate(T + 610, K[2], P[1], P[2], possess=True, next_pub=P[3])
+    tree_fill(w, 11, 12)
+    write_lines(D + "ledger.jsonl", w.records)
+    commitments = [r for r in w.records if r["action"] == "key_committed"]
+    doc = {"current": P[2], "rotations": w.rotations, "commitments": commitments,
+           "next_pubkey_sha256": key_commitment(P[3])}
+    write_json(D + "instance-keys.json", doc)
+    write_json(D + "operator-keys.json", dict(doc, next=P[3]))
+    write_json(D + "operator-keys-other-next.json", dict(doc, next=pub_hex(stranger)))
+
+    # whoever holds the first key rotates to a key of their own
+    a = start()
+    a.rotate(T + 370, stranger, P[0], pub_hex(stranger), possess=True)
+    tree_fill(a, 7, 8)
+    write_lines(D + "rotation-to-another-key.jsonl", a.records)
+    # the committed key, without its own signature (the next key's public half is published before a rotation)
+    b = start()
+    b.rotate(T + 370, K[1], P[0], P[1], next_pub=P[2])
+    tree_fill(b, 7, 8)
+    write_lines(D + "no-possession.jsonl", b.records)
+    c = start()
+    c.rotate(T + 370, stranger, P[0], P[1], possess=True, next_pub=P[2])   # signed by a key that is not the new one
+    c.key = K[1]
+    write_lines(D + "bad-possession.jsonl", c.records)
+    d = start()
+    d.commit(T + 360, pub_hex(stranger))
+    write_lines(D + "second-commitment.jsonl", d.records)
+    e = start()
+    e.commit(T + 360, P[1])
+    e.rotate(T + 370, K[1], P[0], P[1], possess=True, next_pub=P[2])
+    write_lines(D + "same-commitment-twice.jsonl", e.records)
+    # the second rotation leaves the chain of commitments
+    f = start()
+    f.rotate(T + 370, K[1], P[0], P[1], possess=True, next_pub=P[2])
+    tree_fill(f, 7, 8)
+    f.rotate(T + 550, stranger, P[1], pub_hex(stranger), possess=True)
+    write_lines(D + "chain-left.jsonl", f.records)
+    # the rotation fulfils its commitment and makes none for the key after it
+    g = start()
+    g.rotate(T + 370, K[1], P[0], P[1], possess=True)
+    tree_fill(g, 7, 8)
+    write_lines(D + "no-next-commitment.jsonl", g.records)
+
+    # a compromise: the operator rotates to the committed key and says what it vouches for
+    h = start()
+    tree_fill(h, 6, 9)
+    h.rotate(T + 610, K[1], P[0], P[1], possess=True, next_pub=P[2], vouched_through_seq=6)
+    tree_fill(h, 11, 12)
+    write_lines(D + "compromise.jsonl", h.records)
+
+    def receipt(rec: dict, key) -> str:
+        body = {"agent": "coder", "config_hash": "5d41402abc4b2a76b9719d911017c592ae7f0c1e8d6c8e4f1b2a3c4d5e6f7a8b",
+                "instance": "gw-test-1", "ledger_hash": rec["hash"], "ledger_seq": rec["seq"], "pii": "none",
+                "policy": "allow", "req": rec["req"], "route": "frontier", "sandbox": "none", "ts": rec["ts"],
+                "ver": "1.80.0"}
+        cb = canonical(body).encode("utf-8")
+        return f"v1.{b64url(cb)}.{key.sign(cb).hex()}"
+    # the same report on a key that was under no commitment: it proves nothing
+    i = Writer(K[0])
+    tree_fill(i, 0, 5)
+    i.rotate(T + 370, K[1], P[0], P[1], vouched_through_seq=2)
+    tree_fill(i, 7, 8)
+    write_lines(D + "compromise-uncommitted.jsonl", i.records)
+    # whoever holds an uncommitted key commits it to a key of their own and then disowns everything:
+    # the commitment was made among the records the report does not vouch for
+    late = Writer(K[0])
+    tree_fill(late, 0, 5)
+    late.commit(T + 370, pub_hex(stranger))
+    late.rotate(T + 380, stranger, P[0], pub_hex(stranger), possess=True, vouched_through_seq=-1)
+    tree_fill(late, 8, 9)
+    write_lines(D + "compromise-late-commitment.jsonl", late.records)
+    # the holder of the first key, retired by the rotation at seq 6, signs that rotation again and
+    # adds a report of a compromise, keeping the new key's `possession` from the published record
+    genuine = w.rotations[0]
+    resigned = {k: v for k, v in genuine.items() if k not in ("hash", "sig")}
+    resigned.update(compromised=True, vouched_through_seq=-1)
+    resigned["hash"] = record_hash(resigned)
+    resigned["sig"] = K[0].sign(resigned["hash"].encode("ascii")).hex()
+    write_json(D + "resigned-rotation.json", resigned)
+    # a key document as whoever stole the first key serves it: the rotation goes to a key of theirs
+    write_json(D + "thief-instance-keys.json", {"current": pub_hex(stranger), "rotations": a.rotations})
+
+    # retention deletes the commitment's record: the deletion carries the commitment on
+    def pruned(carry: bool) -> "Writer":
+        j = Writer(K[0])
+        tree_fill(j, 0, 1)
+        j.commit(T + 150, P[1])
+        tree_fill(j, 3, 8)
+        j.prune(5, T + 200 * 86400, 180, carry=carry)
+        j.rotate(T + 200 * 86400 + 60, stranger, P[0], pub_hex(stranger), possess=True)
+        j.append(T + 200 * 86400 + 120, "profiles_updated", result="ok", decision="resolver")
+        return j
+    write_lines(D + "pruned-commitment.jsonl", pruned(True).records)
+    # whoever holds the key deletes without carrying it: only a verifier that pinned the commitment sees it
+    write_lines(D + "pruned-commitment-dropped.jsonl", pruned(False).records)
+    write_json(D + "operator-keys-first.json", {"current": P[0], "rotations": [],
+                                                "next_pubkey_sha256": key_commitment(P[1])})
+
+    write_json(D + "expected.json", {
+        "description": "Keys committed in advance, possession, and a reported compromise (specs/01 §7.4, §7.5, "
+                       "OAA 1.3). Test-only keys; never edit these files.",
+        "keys": {"first": P[0], "second": P[1], "third": P[2], "fourth": P[3], "stranger": pub_hex(stranger)},
+        "commitment_of_fourth": key_commitment(P[3]),
+        "ledger_cases": {
+            "ledger.jsonl pinned first": {"pin": "first", "ok": True, "entries": 13, "keys": 3,
+                                          "commitment": key_commitment(P[3])},
+            "ledger.jsonl pinned third": {"pin": "third", "ok": True, "entries": 13, "keys": 3},
+            "rotation-to-another-key.jsonl": {"pin": "first", "ok": False, "error": "another key than the one committed"},
+            "no-possession.jsonl": {"pin": "first", "ok": False, "error": "without the new key's own signature"},
+            "bad-possession.jsonl": {"pin": "first", "ok": False, "error": "possession invalid"},
+            "second-commitment.jsonl": {"pin": "first", "ok": False, "error": "second, different commitment"},
+            "same-commitment-twice.jsonl": {"pin": "first", "ok": True, "entries": 8, "keys": 2},
+            "chain-left.jsonl": {"pin": "first", "ok": False, "error": "another key than the one committed"},
+            "no-next-commitment.jsonl": {"pin": "first", "ok": True, "entries": 9, "keys": 2,
+                                         "note": "under no commitment"},
+            "compromise.jsonl": {"pin": "first", "ok": True, "entries": 13, "keys": 2, "not_vouched": [[7, 9, 10]],
+                                 "note": "reported compromised"},
+            "compromise-uncommitted.jsonl": {"pin": "first", "ok": True, "entries": 9, "keys": 2, "not_vouched": [],
+                                             "note": "proves nothing"},
+            "compromise-late-commitment.jsonl": {"pin": "first", "ok": True, "entries": 10, "keys": 2,
+                                                 "not_vouched": [], "note": "was made after that"},
+            "pruned-commitment.jsonl": {"pin": "first", "ok": False, "error": "another key than the one committed"},
+            "pruned-commitment-dropped.jsonl, commitment not pinned": {
+                "file": "pruned-commitment-dropped.jsonl", "pin": "first", "ok": True, "entries": 9, "keys": 2},
+            "pruned-commitment-dropped.jsonl, pinned from the operator's document": {
+                "file": "pruned-commitment-dropped.jsonl", "pin": "first", "rotations": "operator-keys-first.json",
+                "ok": False, "error": "another key than the one committed"},
+        },
+        "receipts": {
+            "compromise.jsonl": {"vouched": receipt(h.records[4], K[0]), "not_vouched": receipt(h.records[8], K[0])},
+        },
+        # rotation records and key documents on their own, as they are given with a slice, a receipt
+        # or a checkpoint: `records` are read together, from the pinned key
+        "records": {
+            "instance-keys.json": {"pin": "first", "records": ["instance-keys.json"], "ok": True, "keys": 3},
+            "the thief's document, commitment not pinned": {
+                "pin": "first", "records": ["thief-instance-keys.json"], "ok": True, "keys": 2},
+            "the thief's document, commitment pinned from the operator's": {
+                "pin": "first", "records": ["thief-instance-keys.json", "operator-keys-first.json"], "ok": False,
+                "error": "another key than the one committed"},
+            "a rotation signed again by the retired key": {
+                "pin": "first", "records": ["resigned-rotation.json"], "ok": False, "error": "possession invalid"},
+        },
+        "operator": {
+            "operator-keys.json + instance-keys.json": {"ok": True, "commitment": key_commitment(P[3])},
+            "operator-keys-other-next.json + instance-keys.json": {"ok": False, "error": "not the one its document commits to"},
+        },
+    })
+
+
+# ----------------------------------------------------------- COSE envelope (specs/17, OAA 1.3)
+def cose_vectors(recs: list, receipt_body: dict) -> None:
+    from oaa_verify import (COSE_ALG_EDDSA, COSE_RECEIPT_TYPE, COSE_RECORD_TYPE, cbor_encode, cose_protected,
+                            cose_sig_structure, cose_subject)
+    log = WITNESS_LOG
+
+    def envelope(payload: bytes, protected: bytes, key=None, tag: bool = True) -> bytes:
+        sig = (key or INSTANCE).sign(cose_sig_structure(protected, payload))
+        doc = [protected, {}, payload, sig]
+        return cbor_encode((18, doc) if tag else doc)
+
+    body = dict(receipt_body, req="a1b2c3d4e5f60718", ledger_seq=2, ledger_hash=recs[2]["hash"], records=2,
+                ts=recs[2]["ts"], ver="1.80.0")
+    rb = canonical(body).encode("utf-8")
+    rp = cose_protected(pub_hex(INSTANCE), COSE_RECEIPT_TYPE, log, cose_subject(body, log))
+    rec, own = recs[2], recs[0]                       # a request's record, and one of the gateway's own
+    cb, ob = canonical(rec).encode("utf-8"), canonical(own).encode("utf-8")
+    cp = cose_protected(pub_hex(INSTANCE), COSE_RECORD_TYPE, log, cose_subject(rec, log))
+    op = cose_protected(pub_hex(INSTANCE), COSE_RECORD_TYPE, log, cose_subject(own, log))
+    stranger = test_key("oaa test vector: not an instance key")
+    tampered = bytearray(envelope(rb, rp))
+    tampered[tampered.index(b'"policy":"allow"') + 10] ^= 1
+    spaced = json.dumps(body, sort_keys=True).encode("utf-8")                # JSON, not canonical
+    write_json("cose.json", {
+        "description": "Receipts and decision records in a COSE_Sign1 envelope (specs/17, OAA 1.3). Values are "
+                       "base64url unless named _hex. Test-only keys.",
+        "instance_pubkey": pub_hex(INSTANCE),
+        "log": log,
+        "receipt": {"v1": f"v1.{b64url(rb)}.{INSTANCE.sign(rb).hex()}", "body": body,
+                    "protected_hex": rp.hex(), "sig_structure_hex": cose_sig_structure(rp, rb).hex(),
+                    "cose": b64url(envelope(rb, rp)), "sub": body["req"]},
+        "record": {"record": rec, "protected_hex": cp.hex(), "cose": b64url(envelope(cb, cp)), "sub": rec["req"]},
+        "gateway_record": {"record": own, "cose": b64url(envelope(ob, op)), "sub": log},
+        "accepted": {
+            "without the tag": b64url(envelope(rb, rp, tag=False)),
+            "algorithm -8 (EdDSA)": b64url(envelope(rb, cose_protected(
+                pub_hex(INSTANCE), COSE_RECEIPT_TYPE, log, body["req"], alg=COSE_ALG_EDDSA))),
+        },
+        "refused": {
+            "payload changed": {"cose": b64url(bytes(tampered)), "error": "signature invalid"},
+            "signed with another key": {"cose": b64url(envelope(rb, cose_protected(
+                pub_hex(stranger), COSE_RECEIPT_TYPE, log, body["req"]), key=stranger)), "error": "not the pinned one"},
+            "key id of the instance, signature of another key": {
+                "cose": b64url(envelope(rb, rp, key=stranger)), "error": "signature invalid"},
+            "algorithm ES256": {"cose": b64url(envelope(rb, cose_protected(
+                pub_hex(INSTANCE), COSE_RECEIPT_TYPE, log, body["req"], alg=-7))), "error": "Ed25519"},
+            "another subject": {"cose": b64url(envelope(rb, cose_protected(
+                pub_hex(INSTANCE), COSE_RECEIPT_TYPE, log, "ffffffffffffffff"))), "error": "subject"},
+            "a record called a receipt": {"cose": b64url(envelope(cb, cose_protected(
+                pub_hex(INSTANCE), COSE_RECEIPT_TYPE, log, rec["req"]))), "error": "not a receipt"},
+            "payload not canonical": {"cose": b64url(envelope(spaced, rp)), "error": "not canonical"},
+            "another log": {"cose": b64url(envelope(rb, cose_protected(
+                pub_hex(INSTANCE), COSE_RECEIPT_TYPE, "other.example/gw", body["req"]))), "error": "not of"},
+            "no issuer": {"cose": b64url(envelope(rb, cbor_encode(
+                {1: -19, 3: COSE_RECEIPT_TYPE, 4: bytes.fromhex(pub_hex(INSTANCE))}))), "error": "issuer"},
+        },
+    })
+
+
+def split_signer_13_vectors(recs: list, receipt_body: dict) -> None:
+    """What OAA 1.3 adds to the signer's refusals (specs/15 §2, §3): a signer makes tree checkpoints,
+    COSE envelopes and key records itself, and signs none of them for its front."""
+    from oaa_verify import (COSE_RECEIPT_TYPE, checkpoint_text, cose_protected, cose_sig_structure, key_commitment,
+                            possession_message, tree_root)
+    k1 = test_key("oaa test vector: instance key 2")
+    note = checkpoint_text(WITNESS_LOG, 3, tree_root([bytes.fromhex(r["hash"]) for r in recs[:3]]))
+    body = canonical(dict(receipt_body, req="a1b2c3d4e5f60718")).encode("utf-8")
+    structure = cose_sig_structure(cose_protected(pub_hex(INSTANCE), COSE_RECEIPT_TYPE, WITNESS_LOG,
+                                                  "a1b2c3d4e5f60718"), body)
+    possession = json.loads(possession_message({
+        "action": "key_rotated", "old_pubkey": pub_hex(INSTANCE), "new_pubkey": pub_hex(k1), "seq": 5,
+        "prev": recs[4]["hash"], "prev_ts": recs[4]["ts"], "ts": recs[4]["ts"] + 60, "tenant": None,
+        "result": "ok", "decision": "rotate", "agent_id": "operator"}))
+    write_json("split-signer-1.3.json", {
+        "description": "OAA 1.3 additions to what a signer apart from the gateway refuses from its front "
+                       "(specs/15 §2, §3), on top of split-signer.json: a key's own statement of possession, "
+                       "the text of a tree checkpoint, the bytes a COSE signature is made over, and the "
+                       "key_committed record.",
+        "documents": {
+            "refuse": [
+                {"field": "statement", "body": possession},
+                {"field": "statement", "body": {"kind": "governance", "new_pubkey": pub_hex(k1), "ts": 1}},
+                {"field": "attestation", "body": {"config_hash": receipt_body["config_hash"],
+                                                  "next_pubkey_sha256": key_commitment(pub_hex(k1)), "ts": 1}},
+            ],
+        },
+        "messages": {
+            "refuse_hex": [note.encode("utf-8").hex(), structure.hex()],
+            "refuse_what": ["the note text of a tree checkpoint (specs/16 §2)",
+                            "a COSE Sig_structure over a receipt (specs/17 §2)"],
+        },
+        "records": {"refuse": ["key_committed"]},
     })
 
 

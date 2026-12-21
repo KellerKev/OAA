@@ -48,7 +48,7 @@ one after sealing.
 ## 2. Sealing
 
 The issuer computes `pack_sha256` and asks the gateway to seal it for one tenant. The pack itself
-never reaches the gateway, only its hash. (Malgra: `POST /admin/evidence {"tenant": "<t>",
+never reaches the gateway, only its hash. (the reference gateway: `POST /admin/evidence {"tenant": "<t>",
 "sha256": "<64 lowercase hex>"}` on its control interface, answered with `{"record": {…}}`.)
 
 The gateway writes one decision record (specs/01 §2) and returns it exactly as written:
@@ -59,7 +59,7 @@ The gateway writes one decision record (specs/01 §2) and returns it exactly as 
 | `result` | `ok` |
 | `tenant` | the tenant the pack was issued for; the record is on that tenant's chain (`tseq`, `tprev`, specs/01 §5.3) |
 | `pack_sha256` | the hash the issuer gave, 64 lowercase hex: a field of its own, beside `detail` |
-| `agent_id` | who asked for the seal (Malgra: `control-plane`) |
+| `agent_id` | who asked for the seal (the reference gateway: `control-plane`) |
 | `decision`, `detail` | `null` |
 
 The record is an ordinary decision record: it is hashed, chained and signed like every other one,
