@@ -1,12 +1,16 @@
 <p align="center">
-  <h1 align="center">Open Agent Attestation (OAA)</h1>
-  <p align="center">
-    <b>Verifiable evidence for AI governance</b>
-    <br />
-    <em>Keep confidential, sensitive and personal data away from the models that must not receive it, and prove that it was kept away, with signed records anyone can verify offline.</em>
-    <br />
-    <a href="https://doi.org/10.5281/zenodo.25300180"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.25300180.svg" alt="DOI 10.5281/zenodo.25300180" /></a>
-  </p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/oaa-logo-dark.svg" />
+    <img src="assets/oaa-logo.svg" alt="Open Agent Attestation (OAA)" width="435" height="128" />
+  </picture>
+</p>
+
+<p align="center">
+  <b>Verifiable evidence for AI governance</b>
+  <br />
+  <em>Keep confidential, sensitive and personal data away from the models that must not receive it, and prove that it was kept away, with signed records anyone can verify offline.</em>
+  <br />
+  <a href="https://doi.org/10.5281/zenodo.25300180"><img src="assets/doi-badge.svg" alt="DOI 10.5281/zenodo.25300180" width="187" height="20" /></a>
 </p>
 
 ## The problem
