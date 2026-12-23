@@ -119,7 +119,7 @@ python verifier/oaa_verify.py ledger vectors/ledger/tampered.jsonl --pubkey $KEY
 |---|---|
 | **An agent** that signs its own checks | specs 04 to 08; [Wolfgang](https://github.com/KellerKev/wolfgang) is the reference |
 | **An audit tool** that checks any OAA gateway | specs 01 to 03 and the offline verifier |
-| **A gateway** whose evidence others can verify | all of them, and the vectors to test against |
+| **A gateway** whose evidence others can verify | all of them, and the vectors to test against; [Malgra Core](https://github.com/KellerKev/malgra-core) is a small open gateway to start from |
 | **A witness** for someone else's gateway | spec 16, which uses the [C2SP witness protocol](https://c2sp.org/tlog-witness); [`witness/`](witness) has a reference witness |
 
 ## Specifications
@@ -230,7 +230,8 @@ whose governance statements name the policy its receipts' `policy_hash` is of.
 | [Rixi](https://github.com/KellerKev/rixi) | An open platform for AI and ML training; its agent speaks SMCP v3 and 4.0 with delegation chains | 08 |
 | [Zettelkasten memory](https://github.com/KellerKev/zettelkasten-memory) | Graph memory for agents, served as an SMCP v3 and 4.0 tool server that receives delegation chains | 08 |
 | This repository | The offline verifier, a reference writer for retention, the tree and key commitments ([`verifier/`](verifier)), and a reference witness ([`witness/`](witness)) (Apache 2.0) | verification of 00 to 05 and 10 to 17; the witness side of 14 and 16 |
-| Malgra | The reference gateway, where the formats were first implemented; source available to partners and their clients for audit | 00 to 08, 10 to 17 (17: receipts; records not yet in envelopes), gateway side (09 is defined over SMCP v3; Malgra's tool surfaces speak SMCP 4.0) |
+| [Malgra Core](https://github.com/KellerKev/malgra-core) | A small open gateway: the part of Malgra that does what a receipt makes a claim about (masking, policy, forwarding, the ledger, receipts), to read, run and rebuild byte for byte (Apache 2.0) | 00 to 03, 04 (chat requests and client flags; not tool calls, spans or sandbox vouchers), 10 (§1, §7), 12, 14, 15 (the signer), 16, 17 (receipts) |
+| Malgra | The reference gateway, where the formats were first implemented; its evidence code is open as Malgra Core, the rest is source available to partners and their clients for audit | 00 to 08, 10 to 17 (17: receipts; records not yet in envelopes), gateway side (09 is defined over SMCP v3; Malgra's tool surfaces speak SMCP 4.0) |
 
 Wolfgang, Rixi and Zettelkasten memory reproduce `vectors/smcp-v3.json` and SMCP's delegation-chain
 conformance vectors. Wolfgang's test suite loads every vector in this repository and checks the
@@ -239,7 +240,9 @@ are Malgra's. Malgra's
 test suite reproduces every gateway vector: receipts, posture attestations and governance statements
 byte for byte, request attestations for inference and tool calls, sandbox vouchers, the control-plane
 payload, guard answers, both channel versions, SMCP v3 and 4.0, every ledger, tenant-chain,
-key-rotation and retention case, and every evidence pack case.
+key-rotation and retention case, and every evidence pack case. Malgra Core's tests load the vectors
+for what it implements, and its walkthrough checks a running Core with this repository's verifier
+and witness.
 
 ## Licence and the name
 
