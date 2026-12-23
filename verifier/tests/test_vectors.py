@@ -707,6 +707,36 @@ def test_control_plane_payload_vector():
         assert entry["require_sandbox"] is True and "42" in doc["account_rules"], name
 
 
+def test_governance_statement_15_policy_vector():
+    """OAA 1.5: the policy a statement names for its caller, and receipts held against it."""
+    v = load("governance-statement-1.5.json")
+    pub, now, h = v["instance_pubkey"], v["verify_at"], v["policy_hash"]
+    assert mv.canonical_sha256(v["policy"]) == h
+    # the document is the whole specs/10 §1 object, filled from the profile's policy, and nothing else
+    assert mv.policy_object(v["profile_policy"]) == v["policy"] and mv.policy_object(v["policy"]) == v["policy"]
+    assert set(v["policy"]) == set(mv.POLICY_DEFAULTS) | {"sandbox"} and "judge_model" not in v["policy"]
+    assert v["policy"]["rules"]["injection"]["enabled"] is True and v["policy"]["require_attestation_tools"] is False
+    named = {n: mv.statement_policy(mv.verify_statement(c, pub, now=now)) for n, c in v["cases"].items()}
+    assert named == {"hash only": (h, None), "hash and document": (h, v["policy"]), "names no policy": (None, None)}
+    for case in v["reject"]:
+        with pytest.raises(mv.VerifyError, match=case["error"]):
+            mv.verify_statement(case["document"], pub, now=now)
+    # a 1.4 verifier's view: the signature of every one of them is valid
+    for case in v["reject"]:
+        body = case["document"]["statement"]
+        assert mv.ed25519_ok(pub, mv.canonical(body).encode("utf-8"), case["document"]["sig"]), case["reason"]
+    stated = v["cases"]["hash only"]["statement"]
+    for r in v["receipts"]:
+        facts = mv.verify_receipt(r["receipt"], pub)
+        if "error" in r:
+            with pytest.raises(mv.VerifyError, match=r["error"]):
+                mv.receipt_against_statement(facts, stated)
+        else:
+            assert mv.receipt_against_statement(facts, stated) == r["result"], r["reason"]
+    # the receipt naming the stated policy also verifies against the document itself (specs/03 §2 step 6)
+    mv.verify_receipt(v["receipts"][0]["receipt"], pub, request=v["request"], policy=v["policy"])
+
+
 def test_a_required_sandbox_is_stated_as_a_required_attestation():
     st = load("governance-statement.json")["cases"]["required sandbox"]["document"]["statement"]
     assert st["policy"]["require_attestation"] is True and st["policy"]["enabled"] is False

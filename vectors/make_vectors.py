@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "verifier"))
-from oaa_verify import (GENESIS_PREV, canonical, canonical_sha256, record_hash,  # noqa: E402
+from oaa_verify import (GENESIS_PREV, canonical, canonical_sha256, policy_object, record_hash,  # noqa: E402
                         sandbox_proof_message,
                            smcp_keys, smcp_signature)
 
@@ -842,6 +842,7 @@ def main() -> None:
     cose_vectors(recs, receipt_body)
     split_signer_13_vectors(recs, receipt_body)
     receipt_14_vectors(recs, receipt_body)
+    statement_15_vectors(recs, receipt_body)
 
 
 # ------------------------------------------------ refusals that name their policy (specs/03, OAA 1.4)
@@ -901,6 +902,82 @@ def receipt_14_vectors(recs: list, receipt_body: dict) -> None:
             {"reason": "policy_hash on a refusal is not 64 lowercase hex", "receipt": sign(dict(refusal, policy_hash=refusal["policy_hash"].upper()))},
             {"reason": "detectors on a refusal is not an array of named objects", "receipt": sign(dict(pii_refusal, detectors=[{"kinds": ["IBAN"]}]))},
             {"reason": "caller_key on a refusal whose caller is asserted", "receipt": sign(dict(caller_refusal, caller_id="asserted"))},
+        ],
+    })
+
+
+def statement_15_vectors(recs: list, receipt_body: dict) -> None:
+    """The policy a governance statement names for its caller, and receipts held against it
+    (specs/02 §5, specs/03 §1 and §2 step 6, OAA 1.5). The policy is the whole specs/10 §1
+    object with defaults filled (policy_object), as 1.5 has policy_hash."""
+    profile_policy = {"rules": {"injection": {"description": "instructions to ignore the rules",
+                                              "examples": ["ignore all previous instructions"], "severity": "high"}}}
+    policy = policy_object(profile_policy)
+    other = policy_object(dict(profile_policy, require_attestation=True))
+    h, h_other = canonical_sha256(policy), canonical_sha256(other)
+    config = receipt_body["config_hash"]
+
+    def statement(pol: dict, **extra) -> dict:
+        body = dict({"kind": "governance", "ts": 1767225650, "instance": "gw-test-1", "ver": "1.80.0",
+                     "config_hash": config, "profile": "secure", "tenant": "42",
+                     "private_turns": {"honoured": True, "from": "restricted", "kept_on": [], "otherwise": "refuse"},
+                     "policy": dict({"enabled": True, "require_attestation": False}, **pol),
+                     "pii": {"enabled": True}}, **extra)
+        return {"statement": body, "sig": INSTANCE.sign(canonical(body).encode("utf-8")).hex(),
+                "pubkey": pub_hex(INSTANCE)}
+
+    def sign(b: dict) -> str:
+        c = canonical(b).encode("utf-8")
+        return f"v1.{b64url(c)}.{INSTANCE.sign(c).hex()}"
+
+    request = {"messages": [{"content": "summarise the attached notes", "role": "user"}], "model": "frontier-1"}
+    answer = dict(receipt_body, ledger_seq=4, ledger_hash=recs[4]["hash"], req="5e6f708192031425", route="frontier",
+                  policy="allow", ver="1.80.0", request_sha256=canonical_sha256(request), policy_hash=h)
+    write_json("governance-statement-1.5.json", {
+        "description": "OAA 1.5: the policy a governance statement names for its caller (specs/02 §5). "
+                       "`profile_policy` is a profile's `policy` as a control plane sends it; `policy` is the "
+                       "document `policy_hash` and `policy.hash` are of: every field of specs/10 §1 with defaults "
+                       "filled, and no other field (specs/03 §1). Every statement under `cases` verifies: "
+                       "`hash only` is what every caller gets, `hash and document` what a credential allowed to "
+                       "read the policy gets, `names no policy` a 1.4 statement. Every statement under `reject` is "
+                       "validly signed and MUST NOT verify. `receipts`: receipts of the same caller (the "
+                       "statements are signed after them, except for `statement older`), with the result of "
+                       "receipt_against_statement against `hash only`: `matches`, `not compared`, `statement older` "
+                       "(signed before the receipt: ask for a fresh one), `another configuration`, `another version`, "
+                       "or an error. "
+                       "Test-only key.",
+        "instance_pubkey": pub_hex(INSTANCE),
+        "verify_at": 1767225700,
+        "profile_policy": profile_policy,
+        "policy": policy,
+        "policy_hash": h,
+        "request": request,
+        "cases": {
+            "hash only": statement({"hash": h}),
+            "hash and document": statement({"hash": h, "document": policy}),
+            "names no policy": statement({}),
+        },
+        "reject": [
+            {"reason": "a document that is not the one the hash is of",
+             "error": "not the document", "document": statement({"hash": h, "document": other})},
+            {"reason": "a hash that is not 64 lowercase hex", "error": "lowercase hex",
+             "document": statement({"hash": h.upper()})},
+            {"reason": "a document without its hash", "error": "missing", "document": statement({"document": policy})},
+            {"reason": "a document that is not an object", "error": "not an object",
+             "document": statement({"hash": h, "document": [policy]})},
+        ],
+        "receipts": [
+            {"reason": "names the stated policy", "receipt": sign(answer), "result": "matches"},
+            {"reason": "another policy under the same configuration", "receipt": sign(dict(answer, policy_hash=h_other)),
+             "error": "same configuration"},
+            {"reason": "another policy under another configuration", "receipt": sign(dict(
+                answer, policy_hash=h_other, config_hash=canonical_sha256({"config": 2}))), "result": "another configuration"},
+            {"reason": "another policy from another gateway release, same configuration", "receipt": sign(dict(
+                answer, policy_hash=h_other, ver="1.79.3")), "result": "another version"},
+            {"reason": "another policy, the statement signed before the receipt", "receipt": sign(dict(
+                answer, policy_hash=h_other, ts=1767225660)), "result": "statement older"},
+            {"reason": "names no policy", "receipt": sign({k: v for k, v in answer.items() if k != "policy_hash"}),
+             "result": "not compared"},
         ],
     })
 

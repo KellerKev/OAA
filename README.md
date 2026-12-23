@@ -124,7 +124,7 @@ python verifier/oaa_verify.py ledger vectors/ledger/tampered.jsonl --pubkey $KEY
 
 ## Specifications
 
-**Core, version 1.4.** These define the evidence and how it is verified.
+**Core, version 1.5.** These define the evidence and how it is verified.
 
 | # | Document | What it covers |
 |---|---|---|
@@ -174,7 +174,7 @@ domain ([CC0 1.0](vectors/LICENSE)), so any implementation can copy them.
 | `split-signer.json`, `split-signer-1.3.json` | 15: what a signer apart from the gateway signs and refuses |
 | `tenant-chain/` | 01 §5.3, 03: a two-tenant ledger with tenant chains, complete and incomplete slices, a renumbered ledger, the older form without `tprev_seq` and `tprev_ts`, a record that misstates them, receipts that pin a tenant's head |
 | `retention/` | 12: a three-tenant ledger before and after one and two deletions, tenants' slices, a silent tenant, a pending deletion, forgeries an operator holding the key could write, a rotation inside the deleted part, ledgers with an older part, receipts from before and after the cut, a `ts` or `prev_ts` set back, a restore from a backup and the receipts across it |
-| `posture-attestation.json`, `governance-statement.json` | 02: a posture attestation; statements of what a gateway does with private turns |
+| `posture-attestation.json`, `governance-statement.json`, `governance-statement-1.5.json` | 02: a posture attestation; statements of what a gateway does with private turns; the policy a statement names for its caller, and receipts held against it (1.5, draft) |
 | `receipt.json`, `receipt-audit.json` | 03: a receipt; receipts that pin the ledger head, and the outcome of auditing each ledger against them |
 | `receipt-1.2.json`, `receipt-1.4.json` | 03: a receipt with the fields of 1.2; refusals that name their policy, their detectors and their caller (1.4), and receipts a verifier must reject |
 | `request-attestation.json`, `request-attestation-tool.json` | 04: an inference request, including non-ASCII text and floats; a tool call's attestation with a sandbox proof, and the calls it must be refused for |
@@ -217,7 +217,9 @@ the known answers of RFC 6962 and c2sp.org/signed-note, and against a witness wr
 [litewitness](https://github.com/FiloSottile/torchwood) (v0.11.0) cosigns the reference gateway's
 checkpoints and accepts its consistency proofs, and this verifier accepts what it cosigned. What
 version 1.4 adds (specs/03 §1, §2 step 7) is implemented by this verifier and by the reference
-gateway, whose refusal receipts verify here against the policy document they name.
+gateway, whose refusal receipts verify here against the policy document they name. What version
+1.5 adds (02 §5, 03 §1, §2 step 6) is implemented by this verifier and by the reference gateway,
+whose governance statements name the policy its receipts' `policy_hash` is of.
 
 ## Implementations
 
@@ -279,12 +281,19 @@ OAA builds on existing standards and sits next to several others:
 
 ## Status
 
-Version 1.4, stable since 2026-12-23 (1.3: 2026-12-21, 1.2: 2026-12-18, 1.1: 2026-12-16, 1.0: 2026-12-15), by [Kevin Keller](https://kevinkeller.org), author and editor.
+Version 1.5, stable since 2026-12-23 (1.4: 2026-12-23, 1.3: 2026-12-21, 1.2: 2026-12-18, 1.1: 2026-12-16, 1.0: 2026-12-15), by [Kevin Keller](https://kevinkeller.org), author and editor.
 A version is **stable**: nothing in it changes incompatibly, a later version only adds, and
 evidence made under it stays verifiable (specs/00 §7.1). It is not a claim that the design is
 finished: the formats have one author so far, review by others has only begun, and they stay open
 to revision by a standards body. The profiles (06 to 09) are documented as implemented and will be
 revised.
+
+Version 1.5 lets the governance statement name the policy that governs the caller: its hash for
+every caller, the policy document itself for a credential allowed to read it (02 §5). It fixes the
+document `policy_hash` is of, the specs/10 §1 policy object with every default filled (03 §1), so
+a holder can recompute the hash and hold a receipt against the statement under the same
+configuration and version (03 §2 step 6). Nothing in 1.4 changes incompatibly; receipts signed
+before a gateway hashes the 1.5 way are not compared with a 1.5 statement.
 
 Version 1.4 lets a refusal's receipt name the policy it was decided under, the detectors that
 ran when a personal-data rule blocked, and how the caller was identified (03 §1, 15 §4), so a

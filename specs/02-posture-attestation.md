@@ -148,7 +148,7 @@ credential as an inference request, answering for the governance that credential
     "private_turns": { "honoured": true, "from": "confidential", "kept_on": ["local", "guard"], "otherwise": "refuse",
                        "floor": "confidential" },
     "agent": { "id": "workspace@acme", "key_fp": "3f9a0c1e5b7d2a46" },
-    "policy": { "enabled": true, "require_attestation": true },
+    "policy": { "enabled": true, "require_attestation": true, "hash": "…" },
     "pii": { "enabled": true },
     "audit": { "passes": true },
     "untrusted_scan": "block"
@@ -158,7 +158,10 @@ credential as an inference request, answering for the governance that credential
 }
 ```
 
-`profile`, `tenant`, `agent` and `private_turns.floor` are left out when they do not apply.
+`profile`, `tenant`, `agent`, `private_turns.floor` and `policy.hash` are left out when they do not
+apply.
+The statement's `config_hash` is the one in force at its `ts`: the one named by the last
+`gateway_started` or `config_changed` record before it (specs/01 §4.1), as on a receipt.
 `agent.key_fp` is the first 16 hex characters of the SHA-256 of the caller's registered public key
 as the control plane sent it (the PEM text, surrounding whitespace removed): enough to see that the
 key changed, never the key.
@@ -205,11 +208,42 @@ SHOULD then not send it at all, so that it never leaves the agent's machine. An 
 own threshold to at least that level.
 The statement concerns inference requests that carry messages.
 
+**The policy that governs the caller (OAA 1.5).** `policy.hash` is `canonical_sha256` of the
+policy document that governs this caller (the profile's `policy` object as the gateway applies it,
+every field of specs/10 §1 with defaults filled and no other field, specs/03 §1), exactly what this
+caller's receipts carry as `policy_hash` under the statement's `config_hash`. A gateway SHOULD state it to every caller; it is left out when no policy
+is resolved for the caller (or the caller's profile has no `policy` object), as on the receipt. It lets an agent check every receipt against the
+policy the gateway says governs it, so a request governed by another policy than the stated one
+shows. It does not cover personal-data handling: that is the profile's `pii` object, which receipts
+report in `pii` and `detectors`.
+
+`policy.document` is that policy object itself. It holds the phrases rules match, the agents a
+profile exempts and parts of the operator's network (egress hosts, image digests), so a gateway MUST
+NOT give it to every caller by default: it gives it only to a credential the control plane allows
+to read the profile's policy (an administrator or auditor of the tenant), and only of a policy that
+governs that tenant. A statement that carries `policy.document` carries `policy.hash` as well. The
+document MAY instead be served out of band, by the control plane to the same readers (for example
+on an administrator's compliance page); what is served there MUST be the object whose
+`canonical_sha256` is the statement's `policy.hash`, so a reader checks it as it would check
+`policy.document`.
+
 Verifying: `kind` MUST be `governance`; `sig` MUST verify over `canonical(statement)` with the
 instance key the agent pinned (following rotations, specs/01 §7); `ts` SHOULD be recent, so that a
 statement from before a configuration change is not replayed. A statement is not a posture
 attestation (it has no `ledger`) and not a receipt (it has no `route`). A statement that does not
 verify (no signature, another key, altered, too old) says nothing an agent may rely on: the agent
 MUST treat that gateway as one that does not keep private turns, never as one that does.
+
+OAA 1.5: when `policy` carries `hash` or `document`, `hash` MUST be 64 lowercase hex characters,
+`document`, where present, MUST be an object whose `canonical_sha256` is `hash`, and a `document`
+without `hash` MUST be refused; a statement that fails one of these does not verify. An agent that
+holds a verified statement naming `policy.hash` checks each receipt that names a `policy_hash`
+against it. A statement signed before the receipt (its `ts` is earlier) may predate a change, of the
+configuration or of the gateway itself: the agent SHOULD obtain a fresh statement and compare
+against that. Against a statement signed at or after the receipt, another `policy_hash` under the
+same `config_hash` and the same `ver` MUST be treated as a failed check (the gateway names two
+policies for one caller under one configuration); under another `config_hash` or another `ver` (a
+gateway release may compute the hash another way, and a receipt from just before a restart can meet
+a statement from just after it) the two cannot be compared.
 
 Vector: `vectors/governance-statement.json`.

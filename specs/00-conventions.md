@@ -118,9 +118,20 @@ the amount.
 
 ## 7. Versioning
 
-These specifications are version 1.4. Versions 1.0 to 1.2 called themselves final; from 1.3 on a
+These specifications are version 1.5. Versions 1.0 to 1.2 called themselves final; from 1.3 on a
 version is **stable**: nothing in it changes incompatibly, a later version only adds, and the
 formats stay open to revision by a standards body before anything is called final (§7.1).
+
+Version 1.5 (2026-12-23) adds, optionally: `policy.hash` in the governance statement for
+a caller, the `canonical_sha256` its receipts' `policy_hash` names, and `policy.document`, the
+policy object itself, for a credential allowed to read it (specs/02 §5); a receipt's `policy_hash`
+is then checked against the statement (specs/03 §2 step 6). It fixes the document `policy_hash` is
+of: every field of the specs/10 §1 `policy` object with defaults filled, and no other field
+(specs/03 §1). It adds `require_attestation_tools` to the policy object (specs/10 §1). A 1.4
+verifier ignores the statement's new fields. Receipts signed before a gateway computes `policy_hash`
+this way carry a hash of an earlier, implementation-defined document, which cannot be recomputed
+from a 1.5 document; such a receipt is older than any 1.5 statement and is not compared with it
+(specs/02 §5).
 
 Version 1.4 (2026-12-23) adds, all optionally: `policy_hash` on the receipt of a refusal, `detectors`
 on the receipt of a refusal that a blocking personal-data rule made, and `caller_id` and

@@ -30,7 +30,7 @@ issued; a holder who pinned an earlier key follows the rotation records to it.
 | `request_sha256` | string or null | `canonical_sha256` of the request body the gateway received. It binds the receipt to one request: a receipt cannot be attached to another one. |
 | `req` | string or null | The id that this request's decision records carry (specs/01 `req`), so the holder can find them in the ledger. |
 | `model` | string or null | The model that answered, as the gateway addressed it; for a private answer (`route` `guard` or `guard_hosted`), the model the guard reported in its signed answer. Absent on a refusal. |
-| `config_hash` | string or null | Equal to the posture attestation's `config_hash` (specs/02). |
+| `config_hash` | string or null | The `config_hash` the gateway ran under when it answered (specs/02 §1): the one named by the last `gateway_started` or `config_changed` record before the receipt's `ledger_seq` (specs/01 §4.1), and so equal to the posture attestation's `config_hash` at that point. It moves whenever governance in force changes, including each time the control plane sends governance that differs (specs/10 §3). |
 | `ledger_seq` | integer or null | The `seq` of the ledger head when the response left: the last record written before then, which includes this request's own decision records written until then. A record the gateway writes about the request after the response has gone (an asynchronous warn verdict, for one) is not covered by this receipt; it carries the request's `req` and the token `late=1` in its `detail`. |
 | `ledger_hash` | string or null | The `hash` of that head record. Together with `ledger_seq` it pins the history the response was governed under (§4). |
 | `profile` | string | Only when a per-caller governance profile applied (specs/10). |
@@ -52,7 +52,7 @@ apart from the gateway (specs/15), these are the signer's own observations, neve
 |---|---|---|
 | `caller_id` | string | How the caller was identified: `attested` (the signer verified a request attestation, specs/04, over the very body it forwarded, with an asymmetric agent key), `token` (the signer verified the caller's agent token, specs/07, with the issuer's public key), or `asserted` (the gateway's word: an API key mapped to an identity, a shared-secret token or attestation the signer has no key to check, or nothing). |
 | `caller_key` | string | Only with `caller_id` `attested` or `token`: where the key the signer checked with came from, `pinned` (the signer's own configuration) or `resolver` (the control plane supplied it at run time, specs/10 §3). |
-| `policy_hash` | string | `canonical_sha256` of the policy document the request was governed by (specs/10 §1, the `policy` object as the gateway applied it). A tenant that holds its policy document checks its own receipts against it: a swapped or weakened policy shows. |
+| `policy_hash` | string | `canonical_sha256` of the policy document the request was governed by (specs/10 §1, the `policy` object as the gateway applied it). OAA 1.5 fixes the document: every field of the specs/10 §1 `policy` object, with the value applied and the defaults of §1 filled in, and no other field (no operator setting such as the model a rule judge runs on, and not the profile's `pii`). A tenant that holds its policy document checks its own receipts against it: a swapped or weakened policy shows. A profile without a `policy` object has no policy: `policy_hash` is left out. A policy with `enabled` false is still hashed, with `enabled` false, so a receipt shows the policy was off. |
 | `detectors` | array | The personal-data detectors that ran on the request, one object each, with `name` and, by kind of detector: `version` (built-in detectors: the implementation and its version), `kinds`, `count`, `model`, and `hash` (`canonical_sha256` of its patterns or of its configuration and prompt). A detector named `front` counts values the gateway's own checks found and handed in for masking. Absent when nothing was masked. |
 | `sent_sha256` | string | Hex SHA-256 of the request body bytes sent to the model provider, after masking. The provider's own log of the request, or a recording of it, can be checked against it. |
 
@@ -91,7 +91,9 @@ checked against a policy document is told that the receipt names none.
    `pinned` or `resolver`; `policy_hash` and `sent_sha256` MUST be 64 lowercase hex characters; `detectors` MUST be
    an array of objects that each carry a string `name`. When the verifier holds the policy document,
    `policy_hash` MUST equal its `canonical_sha256`; when it holds the bytes sent to the provider,
-   `sent_sha256` MUST equal their SHA-256.
+   `sent_sha256` MUST equal their SHA-256. OAA 1.5: when it holds a verified governance statement
+   for the caller that names `policy.hash` (specs/02 §5), `policy_hash` is checked against it as
+   that section says.
 7. OAA 1.4: the checks of step 6 apply to a refusal's `policy_hash`, `detectors`,
    `caller_id` and `caller_key` as they do to an answer's. A receipt with `route` `none` MUST NOT carry `sent_sha256`: a receipt that
    says the request was refused and names bytes sent to a provider contradicts itself.

@@ -23,6 +23,7 @@ This document specifies the payload a control plane serves and the profile forma
     },
     "require_attestation": false,            // specs/04
     "require_attested_requests": false,      // OAA 1.2: forwarded only if the signer verified the attestation, specs/15 §5
+    "require_attestation_tools": false,      // OAA 1.5: a tool call is forwarded only with a verified attestation, specs/04 (operator only)
     "attestation_max_age_secs": 300,
     "attestation_fail": "block",             // block | warn
     "attestation_guard_max_score": 1.0,
@@ -36,7 +37,8 @@ This document specifies the payload a control plane serves and the profile forma
       "allowed_network_modes": ["none", "proxy"], "egress_allowlist": ["*.example.com"],   // a profile that wants contained agents
       "require_readonly_config": true, "voucher_max_age_secs": 86400,
       "require_bound_key": false,            // refuse a voucher without a sandbox key (specs/05 §3)
-      "allowed_images": []                   // when not empty, the voucher's image must be one of these
+      "allowed_images": [],                  // when not empty, the voucher's image must be one of these
+      "exempt_agents": []                    // OAA 1.5: agents that skip the sandbox check (operator only)
     }
   },
   "pii": {
@@ -58,7 +60,8 @@ This document specifies the payload a control plane serves and the profile forma
 A profile with neither `policy` nor `pii` is a deliberate pass-through profile.
 
 **Defaults.** A field left out takes these values: `policy.enabled` true, `action` `block`,
-`fail_closed` true, no rules, `require_attestation` false, `require_attested_requests` false, `attestation_max_age_secs` 300,
+`fail_closed` true, no rules, `require_attestation` false, `require_attested_requests` false,
+`require_attestation_tools` false, `attestation_max_age_secs` 300,
 `attestation_fail` `block`, `attestation_guard_max_score` 1.0, `attestation_triage` true,
 `attestation_private_threshold` `confidential`, `attestation_private_fallback` `frontier`,
 `client_flag_action` `block`, `span_enforcement` false, no sandbox requirements (and within
@@ -66,7 +69,8 @@ A profile with neither `policy` nor `pii` is a deliberate pass-through profile.
 may send: a self-reported posture is an unsigned claim, for an operator's own tests at most),
 `allowed_network_modes` `["none", "proxy", "open"]` (no requirement until a profile states one), an
 empty `egress_allowlist`, `require_readonly_config` false,
-`voucher_max_age_secs` 86400); a rule's `enabled` true and `severity` `medium`; `pii.enabled` false,
+`voucher_max_age_secs` 86400, `require_bound_key` false, no `allowed_images`, no `exempt_agents`); a rule's `enabled` true,
+`severity` `medium`, an empty `description` and no `examples`; `pii.enabled` false,
 `action` `tokenize`, an empty `detectors` list meaning every built-in kind, `log` true;
 `tool_egress` `off`, `tool_pii` `inherit`, `audit_governance` and `audit_passes` false, and
 `untrusted_scan` absent: the operator's own setting applies. A profile may set `untrusted_scan` to
@@ -88,7 +92,7 @@ sends a newer field only to a gateway whose version knows it. Specifically exclu
 | a rule-file path or other policy source | it would read files from the gateway's disk |
 | an endpoint for an LLM-based PII detector | it would send prompt traffic to an arbitrary address |
 | sandbox launcher keys | signing keys are pinned by the operator, or registered per tenant (§5) |
-| sandbox exemptions, tool-surface attestation switches | tool surfaces and exemptions are not per caller |
+| sandbox exemptions, tool-surface attestation switches | tool surfaces and exemptions are not per caller; the values the operator's own configuration applies are still part of the policy object a receipt's `policy_hash` is of (specs/03 §1) |
 | `judge_model`, `max_evaluation_tokens` (any value) | the judge runs on the operator's upstream credential; which model it uses and what it may spend are the operator's |
 
 **Limits.** Names of profiles, rules and detectors: up to 64 characters of `[A-Za-z0-9_.-]`. At most 64
