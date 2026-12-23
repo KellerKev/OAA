@@ -98,6 +98,22 @@ as a token, though the same key signs both. A shared-secret token gives the sign
 `caller_key` is `pinned` only when the signer's own configuration lists that agent with that key; a
 key the front supplies is `resolver`, whatever the front says.
 
+**The policy of a refusal (OAA 1.4).** A refusal's receipt names the policy it was decided
+under (specs/03 §1). The signer states `policy_hash` only of a policy document it holds:
+
+- When the signer itself refused (a request that is not attested under `require_attested_requests`,
+  §5; a kind of personal data set to block, found by its own masking), the document is the one it
+  applied, and `policy_hash`, `caller_id` and `caller_key`, and for `pii_block` the `detectors`, are
+  its own observations. The front receives a ticket for them, as for a forwarded request (§3), and
+  hands it back for the receipt.
+- When the front refused, the front hands the signer the policy document it refused under together
+  with its request for the receipt. The signer hashes that document itself. It MUST NOT accept a
+  hash from the front, and it states no `detectors`, `caller_id` or `caller_key` for a refusal it
+  did not make.
+
+A front's refusal is the front's word, and so is the policy it names for it (§6). What the hash adds
+is that the front is bound to one document: the tenant compares it with the document it holds.
+
 ## 5. Requiring attested requests
 
 A policy (specs/10 §1) MAY set `require_attested_requests: true`. The signer then forwards a request
@@ -118,6 +134,10 @@ checks and which a shared-secret attestation satisfies.
 - **The masking found everything** is a question of the detectors' accuracy. Receipts name each
   detector and its version (specs/03 §1), so the accuracy measured for that version applies.
 - **Callers the front authenticates by API key or a shared secret** stay `asserted`.
+- **A refusal the front made** is the front's statement, with the reason and, from OAA 1.4, the
+  policy it names (§4). A front can refuse a request no rule forbids. It cannot have a request
+  forwarded that way, so nothing reaches a model through a false refusal, and a refusal that the
+  policy it names gives no ground for shows when the tenant compares the two.
 
 ## 7. Vectors
 
@@ -126,3 +146,4 @@ is of, the request whose `sent_sha256` it states, and receipts a verifier must r
 `vectors/posture-build.json`: a posture attestation with `build` and `front_build`.
 `vectors/split-signer.json`: bodies and messages a signer must refuse to sign for a front, and
 records it must refuse to write.
+`vectors/receipt-1.4.json`: refusals that name their policy.

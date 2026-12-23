@@ -941,7 +941,11 @@ def _hex64(v) -> bool:
 def check_receipt_12(facts: dict, policy=None, sent: bytes | None = None) -> None:
     """The OAA 1.2 fields of a receipt (specs/03 §2 step 6), where present. `policy`: the policy
     document the holder has, checked against `policy_hash`; `sent`: the bytes sent to the provider,
-    checked against `sent_sha256`."""
+    checked against `sent_sha256`. From OAA 1.4 (step 7) a refusal may name its policy and,
+    for a `pii_block`, its detectors, checked as an answer's; it never names bytes sent."""
+    refusal = facts.get("route") == "none"
+    if refusal and "sent_sha256" in facts:
+        raise VerifyError("sent_sha256 on a refusal: a refused request sends nothing to a provider")
     cid = facts.get("caller_id")
     if cid is not None and cid not in CALLER_IDS:
         raise VerifyError(f"caller_id '{cid}' is not attested, token or asserted")
@@ -961,7 +965,8 @@ def check_receipt_12(facts: dict, policy=None, sent: bytes | None = None) -> Non
             raise VerifyError("detectors is not an array of objects with a name")
     if policy is not None:
         if "policy_hash" not in facts:
-            raise VerifyError("the receipt names no policy_hash to check the policy against")
+            raise VerifyError("the receipt names no policy_hash to check the policy against"
+                              + (" (a refusal names it from OAA 1.4 on, and only when a policy governed the caller)" if refusal else ""))
         if facts["policy_hash"] != canonical_sha256(policy):
             raise VerifyError("the receipt's policy_hash is not of this policy document")
     if sent is not None:

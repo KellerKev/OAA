@@ -969,6 +969,81 @@ def test_receipt_12_bad_fields_are_rejected(case):
         mv.verify_receipt(case["receipt"], R12["instance_pubkey"])
 
 
+# ------------------------------------------------------------- OAA 1.4 draft (specs/03 §1, §5)
+R14 = load("receipt-1.4.json")
+
+
+def test_a_refusal_names_its_policy():
+    f = mv.verify_receipt(R14["refusal"], R14["instance_pubkey"], R14["request"], R14["policy"])
+    assert (f["route"], f["policy"], f["rule"]) == ("none", "block", "injection")
+    assert f["policy_hash"] == mv.canonical_sha256(R14["policy"]) and "sent_sha256" not in f and "caller_id" not in f
+    assert f == R14["body"]
+    with pytest.raises(mv.VerifyError, match="not of this policy document"):
+        mv.verify_receipt(R14["refusal"], R14["instance_pubkey"], policy=R14["wrong_policy"])
+
+
+def test_a_refusal_names_the_caller_the_signer_identified():
+    f = mv.verify_receipt(R14["caller_refusal"], R14["instance_pubkey"], R14["request"], R14["policy"])
+    assert (f["route"], f["caller_id"], f["caller_key"]) == ("none", "token", "pinned")
+    assert f["policy_hash"] == mv.canonical_sha256(R14["policy"]) and "sent_sha256" not in f
+
+
+def test_a_pii_refusal_names_its_detectors():
+    f = mv.verify_receipt(R14["pii_refusal"], R14["instance_pubkey"], R14["pii_request"], R14["policy"])
+    assert f["rule"] == "pii_block" and [d["name"] for d in f["detectors"]] == ["builtin", "custom"]
+
+
+def test_a_refusal_before_any_policy_names_none():
+    f = mv.verify_receipt(R14["no_policy"], R14["instance_pubkey"], R14["request"])
+    assert f["rule"] == "caller_unknown" and "policy_hash" not in f
+    with pytest.raises(mv.VerifyError, match="names no policy_hash.*a refusal names it from OAA 1.4"):
+        mv.verify_receipt(R14["no_policy"], R14["instance_pubkey"], policy=R14["policy"])
+    # an answer without policy_hash gets the plain message
+    with pytest.raises(mv.VerifyError, match="check the policy against$"):
+        mv.verify_receipt(load("receipt.json")["receipt"], load("receipt.json")["instance_pubkey"], policy=R14["policy"])
+
+
+@pytest.mark.parametrize("case", R14["reject"], ids=lambda c: c["reason"])
+def test_receipt_14_bad_refusals_are_rejected(case):
+    with pytest.raises(mv.VerifyError):
+        mv.verify_receipt(case["receipt"], R14["instance_pubkey"])
+
+
+def test_earlier_refusals_still_verify():
+    # a refusal of version 1.3 or earlier names no policy: it verifies as before
+    tc = json.loads((ROOT / "vectors" / "tenant-chain" / "expected.json").read_text())
+    refusals = [r for r in _receipts_in(tc) if _body(r).get("route") == "none"]
+    assert refusals, "the tenant-chain vectors hold a refusal"
+    for r in refusals:
+        assert "policy_hash" not in _body(r)
+
+
+def test_cli_refusal_against_its_policy(tmp_path):
+    pol = tmp_path / "policy.json"
+    pol.write_text(json.dumps(R14["policy"]))
+    cmd = [sys.executable, str(ROOT / "verifier" / "oaa_verify.py"), "receipt", R14["refusal"],
+           "--pubkey", R14["instance_pubkey"], "--policy", str(pol)]
+    assert subprocess.run(cmd, capture_output=True).returncode == 0
+    pol.write_text(json.dumps(R14["wrong_policy"]))
+    assert subprocess.run(cmd, capture_output=True).returncode != 0
+
+
+def _body(receipt: str) -> dict:
+    return json.loads(mv.b64url_decode(receipt.split(".")[1]))
+
+
+def _receipts_in(v):
+    if isinstance(v, str):
+        if v.startswith("v1.") and v.count(".") == 2:
+            yield v
+    elif isinstance(v, dict):
+        for x in v.values():
+            yield from _receipts_in(x)
+    elif isinstance(v, list):
+        for x in v:
+            yield from _receipts_in(x)
+
+
 def test_posture_names_its_build():
     p = load("posture-build.json")
     body = mv.verify_posture(p, R12["instance_pubkey"])

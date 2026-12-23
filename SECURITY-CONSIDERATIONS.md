@@ -63,7 +63,7 @@ where the remaining trust lies.
   receipt, and a policy that records every request, are what make an omission visible.
 - **One author.** These formats and their implementations have one author so far. The Python
   verifier and the Rust gateway agree on every vector of versions 1.0 to 1.2; the parts added in
-  1.3 have one implementation. Independent review and a second implementation by someone else are
+  1.3 and 1.4 have one implementation. Independent review and a second implementation by someone else are
   still to come, and a design reviewed by one person can be wrong in ways that person does not see.
 - **The encrypted channel's RSA step** uses ephemeral keys and is exposed to RSA timing attacks in some
   implementations. Run it inside TLS.

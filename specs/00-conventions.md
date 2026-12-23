@@ -118,9 +118,16 @@ the amount.
 
 ## 7. Versioning
 
-These specifications are version 1.3. Versions 1.0 to 1.2 called themselves final; from 1.3 on a
+These specifications are version 1.4. Versions 1.0 to 1.2 called themselves final; from 1.3 on a
 version is **stable**: nothing in it changes incompatibly, a later version only adds, and the
 formats stay open to revision by a standards body before anything is called final (§7.1).
+
+Version 1.4 (2026-12-23) adds, all optionally: `policy_hash` on the receipt of a refusal, `detectors`
+on the receipt of a refusal that a blocking personal-data rule made, and `caller_id` and
+`caller_key` on a refusal whose caller the signer identified (specs/03 §1, §5; specs/15 §4).
+Everything in 1.3 is unchanged. A 1.3 verifier reads such a receipt as a 1.3 refusal with fields it
+already knows the format of; a 1.4 verifier also refuses a refusal that names bytes sent to a
+provider (specs/03 §2 step 7).
 
 Version 1.3 (2026-12-21) adds, all optionally:
 

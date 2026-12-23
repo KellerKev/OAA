@@ -124,7 +124,7 @@ python verifier/oaa_verify.py ledger vectors/ledger/tampered.jsonl --pubkey $KEY
 
 ## Specifications
 
-**Core, version 1.3.** These define the evidence and how it is verified.
+**Core, version 1.4.** These define the evidence and how it is verified.
 
 | # | Document | What it covers |
 |---|---|---|
@@ -176,6 +176,7 @@ domain ([CC0 1.0](vectors/LICENSE)), so any implementation can copy them.
 | `retention/` | 12: a three-tenant ledger before and after one and two deletions, tenants' slices, a silent tenant, a pending deletion, forgeries an operator holding the key could write, a rotation inside the deleted part, ledgers with an older part, receipts from before and after the cut, a `ts` or `prev_ts` set back, a restore from a backup and the receipts across it |
 | `posture-attestation.json`, `governance-statement.json` | 02: a posture attestation; statements of what a gateway does with private turns |
 | `receipt.json`, `receipt-audit.json` | 03: a receipt; receipts that pin the ledger head, and the outcome of auditing each ledger against them |
+| `receipt-1.2.json`, `receipt-1.4.json` | 03: a receipt with the fields of 1.2; refusals that name their policy, their detectors and their caller (1.4), and receipts a verifier must reject |
 | `request-attestation.json`, `request-attestation-tool.json` | 04: an inference request, including non-ASCII text and floats; a tool call's attestation with a sandbox proof, and the calls it must be refused for |
 | `sandbox-voucher.json`, `sandbox-voucher-bound.json` | 05: a voucher; a voucher with a sandbox key and image, and sandbox proofs |
 | `control-plane-payload.json` | 10 §3: a signed control-plane payload and payloads to reject |
@@ -214,7 +215,9 @@ cosignatures, proofs, receipt envelopes and key commitments verify here, and it 
 reference witness. All of these have the same author. The C2SP formats are also checked against
 the known answers of RFC 6962 and c2sp.org/signed-note, and against a witness written by others:
 [litewitness](https://github.com/FiloSottile/torchwood) (v0.11.0) cosigns the reference gateway's
-checkpoints and accepts its consistency proofs, and this verifier accepts what it cosigned.
+checkpoints and accepts its consistency proofs, and this verifier accepts what it cosigned. What
+version 1.4 adds (specs/03 §1, §2 step 7) is implemented by this verifier and by the reference
+gateway, whose refusal receipts verify here against the policy document they name.
 
 ## Implementations
 
@@ -276,12 +279,17 @@ OAA builds on existing standards and sits next to several others:
 
 ## Status
 
-Version 1.3, stable since 2026-12-21 (1.2: 2026-12-18, 1.1: 2026-12-16, 1.0: 2026-12-15), by [Kevin Keller](https://kevinkeller.org), author and editor.
+Version 1.4, stable since 2026-12-23 (1.3: 2026-12-21, 1.2: 2026-12-18, 1.1: 2026-12-16, 1.0: 2026-12-15), by [Kevin Keller](https://kevinkeller.org), author and editor.
 A version is **stable**: nothing in it changes incompatibly, a later version only adds, and
 evidence made under it stays verifiable (specs/00 §7.1). It is not a claim that the design is
 finished: the formats have one author so far, review by others has only begun, and they stay open
 to revision by a standards body. The profiles (06 to 09) are documented as implemented and will be
 revised.
+
+Version 1.4 lets a refusal's receipt name the policy it was decided under, the detectors that
+ran when a personal-data rule blocked, and how the caller was identified (03 §1, 15 §4), so a
+refusal can be checked against the policy document as an answer can. A refusal that names bytes
+sent to a provider is rejected (03 §2 step 7). Nothing in 1.3 changes.
 
 Version 1.3 adds the ledger as a Merkle tree with witnesses in the C2SP formats (16), keys
 committed in advance and a procedure for a compromised key (01 §7.4, §7.5), an optional COSE

@@ -59,6 +59,21 @@ apart from the gateway (specs/15), these are the signer's own observations, neve
 They are present only on a receipt for a request that was forwarded (`route` `local` or `frontier`),
 and left out, not set to `null`, otherwise. A verifier that does not know them ignores them.
 
+OAA 1.4 lets a refusal name the policy it was decided under. A refusal is the decision a
+customer or an auditor most often asks about, and until 1.3 its receipt named the reason (`rule`) and
+the configuration (`config_hash`), but not the policy document, nor who it refused. A receipt for a
+refusal (`route` `none`) carries four of the fields above:
+
+| Field | On a refusal |
+|---|---|
+| `policy_hash` | `canonical_sha256` of the policy document that governed the caller when the request was refused, whichever check refused it. Left out when no policy had been resolved for the caller: `caller_unknown`, `resolver_stale`, and a request refused before the caller was identified. |
+| `detectors` | Only when a personal-data rule set to block refused the request (`pii_block`): the detectors that ran, as on a forwarded request, so the receipt says what looked for the blocked kind. |
+| `caller_id`, `caller_key` | Only when the signer itself identified the caller before it refused, with the meaning they have on a forwarded request: `asserted` for a caller the signer could not verify, which is why `attestation_required` refuses (specs/15 §5). Left out where `policy_hash` is, and for a refusal the front made apart from the signer (specs/15 §4). |
+
+A refusal never carries `sent_sha256`: nothing was sent. A gateway of version 1.3 or earlier leaves
+these fields out of a refusal; its refusals verify as before, and a holder who asks for one to be
+checked against a policy document is told that the receipt names none.
+
 ## 2. Verifying
 
 1. Split on `.` into exactly three parts. The first MUST be `v1`.
@@ -77,6 +92,9 @@ and left out, not set to `null`, otherwise. A verifier that does not know them i
    an array of objects that each carry a string `name`. When the verifier holds the policy document,
    `policy_hash` MUST equal its `canonical_sha256`; when it holds the bytes sent to the provider,
    `sent_sha256` MUST equal their SHA-256.
+7. OAA 1.4: the checks of step 6 apply to a refusal's `policy_hash`, `detectors`,
+   `caller_id` and `caller_key` as they do to an answer's. A receipt with `route` `none` MUST NOT carry `sent_sha256`: a receipt that
+   says the request was refused and names bytes sent to a provider contradicts itself.
 
 ## 3. Response headers
 
@@ -150,6 +168,14 @@ caller asked for its account's own model and none could answer, specs/11 §3) an
 `attestation_required` (the policy requires requests the signer verified as attested, specs/15 §5,
 and this one was not). An account's own rules refuse as `account.<name>` (specs/10 §7).
 
+Since OAA 1.4 a refusal's receipt names the policy it was decided under (`policy_hash`, §1).
+The holder of the policy document checks a refusal against it exactly as it checks an answer (§2
+step 6), and so sees that the request was refused under its own policy and not under another. The
+hash says which document was in force. Whether that document gives ground for the reason `rule`
+names, the holder reads from the document it holds: a pattern rule, for one, is a key of its `rules`
+(specs/10 §1). A refusal that names the holder's policy and a reason that policy gives no ground for
+is evidence against the gateway.
+
 When a client knows the request it sent, a receipt whose `request_sha256` is missing or differs
 from the client's own `canonical_sha256` of that body does not verify for it (§2 step 4); a null
 field is not a match. A gateway that issues no receipts for refusals says so in its
@@ -163,3 +189,5 @@ they were issued, and against one cut short. `vectors/tenant-chain/expected.json
 also pin a tenant's head (one of them for a refusal), audited against that tenant's slice.
 `vectors/receipt-1.2.json`: a receipt with the OAA 1.2 fields, with the policy document and the sent
 bytes it names, and receipts whose 1.2 fields a verifier must reject.
+`vectors/receipt-1.4.json`: refusals that name their policy, one of them with the detectors
+of a `pii_block`; a refusal before any policy, which names none; and refusals a verifier must reject.
